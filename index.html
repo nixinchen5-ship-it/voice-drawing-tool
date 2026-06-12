@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>AI语音绘图工具</title>
+  <style>
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      min-height: 100vh; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 16px;
+      background: #f0f2f5;
+      font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+      color: #1a1a1a;
+    }
+    h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: 0.02em; }
+    .app { display: flex; flex-direction: column; align-items: center; gap: 12px; }
+    .toolbar {
+      width: 800px; min-height: 48px; background: #fff;
+      border: 1px solid #d9d9d9; border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+    }
+    .canvas-wrapper {
+      width: 800px; height: 500px; background: #fff;
+      border: 1px solid #d9d9d9; border-radius: 8px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); overflow: hidden;
+    }
+    #drawingCanvas { display: block; width: 800px; height: 500px; background: #fff; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <h1>AI语音绘图工具</h1>
+    <div class="toolbar" id="toolbar" aria-label="工具栏"></div>
+    <div class="canvas-wrapper">
+      <canvas id="drawingCanvas" width="800" height="500"></canvas>
+    </div>
+  </div>
+  <script>
+    (function () {
+      const canvas = document.getElementById("drawingCanvas");
+      const ctx = canvas.getContext("2d");
+      ctx.fillStyle = "#ffffff";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+    })();
+  </script>
+</body>
+</html>
