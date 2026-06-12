@@ -19,7 +19,29 @@
       width: 800px; min-height: 48px; background: #fff;
       border: 1px solid #d9d9d9; border-radius: 8px;
       box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      display: flex; align-items: center; padding: 8px 12px; gap: 8px;
     }
+    .toolbar button {
+      padding: 6px 16px; font-size: 0.875rem; font-family: inherit;
+      border: 1px solid #d9d9d9; border-radius: 6px;
+      background: #fff; color: #1a1a1a; cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+    .toolbar button:hover:not(:disabled) { background: #f5f5f5; border-color: #bbb; }
+    .toolbar button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .toolbar button.recording {
+      background: #fff1f0; border-color: #ff4d4f; color: #cf1322;
+    }
+    .status-bar {
+      width: 800px; min-height: 40px; padding: 10px 14px;
+      background: #fff; border: 1px solid #d9d9d9; border-radius: 8px;
+      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
+      font-size: 0.9375rem; line-height: 1.5; color: #595959;
+      word-break: break-all;
+    }
+    .status-bar.listening { color: #1a1a1a; }
+    .status-bar.loading { color: #0958d9; background: #e6f4ff; border-color: #91caff; }
+    .status-bar.error { color: #cf1322; background: #fff2f0; border-color: #ffccc7; }
     .canvas-wrapper {
       width: 800px; height: 500px; background: #fff;
       border: 1px solid #d9d9d9; border-radius: 8px;
@@ -31,18 +53,193 @@
 <body>
   <div class="app">
     <h1>AI语音绘图工具</h1>
-    <div class="toolbar" id="toolbar" aria-label="工具栏"></div>
+    <div class="toolbar" id="toolbar" aria-label="工具栏">
+      <button type="button" id="recordBtn">开始录音</button>
+    </div>
+    <div class="status-bar" id="statusBar" role="status" aria-live="polite">
+      点击「开始录音」进行语音识别（首次使用需下载本地语音模型）
+    </div>
     <div class="canvas-wrapper">
       <canvas id="drawingCanvas" width="800" height="500"></canvas>
     </div>
   </div>
-  <script>
-    (function () {
-      const canvas = document.getElementById("drawingCanvas");
-      const ctx = canvas.getContext("2d");
-      ctx.fillStyle = "#ffffff";
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-    })();
+  <script type="module">
+    const canvas = document.getElementById("drawingCanvas");
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#ffffff";
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+    const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
+    const WHISPER_MODEL = "Xenova/whisper-base";
+    const CHUNK_MS = 4000;
+
+    const recordBtn = document.getElementById("recordBtn");
+    const statusBar = document.getElementById("statusBar");
+
+    let transcriber = null;
+    let modelLoadPromise = null;
+    let mediaRecorder = null;
+    let mediaStream = null;
+    let isRecording = false;
+    let transcript = "";
+    let transcribeQueue = Promise.resolve();
+
+    function setStatus(text, type) {
+      statusBar.textContent = text;
+      statusBar.classList.toggle("listening", type === "listening");
+      statusBar.classList.toggle("loading", type === "loading");
+      statusBar.classList.toggle("error", type === "error");
+    }
+
+    async function loadModel(onProgress) {
+      if (transcriber) return transcriber;
+      if (modelLoadPromise) return modelLoadPromise;
+
+      modelLoadPromise = (async () => {
+        const { pipeline } = await import(TRANSFORMERS_CDN);
+        transcriber = await pipeline("automatic-speech-recognition", WHISPER_MODEL, {
+          quantized: true,
+          progress_callback: (data) => {
+            if (data.status === "progress" && data.total) {
+              const pct = Math.round((data.loaded / data.total) * 100);
+              onProgress(pct);
+            }
+          }
+        });
+        return transcriber;
+      })();
+
+      return modelLoadPromise;
+    }
+
+    async function transcribeBlob(chunks) {
+      const blob = new Blob(chunks, { type: chunks[0].type || "audio/webm" });
+      if (blob.size < 1000) return "";
+      const url = URL.createObjectURL(blob);
+      try {
+        const result = await transcriber(url, {
+          language: "chinese",
+          task: "transcribe"
+        });
+        return (result.text || "").trim();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    }
+
+    function enqueueTranscribe(chunks) {
+      transcribeQueue = transcribeQueue.then(async () => {
+        const pending = transcript;
+        if (pending) setStatus(pending + " …", "listening");
+        try {
+          const text = await transcribeBlob(chunks);
+          if (text) {
+            transcript = pending ? pending + text : text;
+            setStatus(transcript, "listening");
+          } else if (pending) {
+            setStatus(pending, "listening");
+          }
+        } catch (err) {
+          console.error(err);
+          setStatus("识别失败：" + err.message, "error");
+        }
+      });
+      return transcribeQueue;
+    }
+
+    function releaseMedia() {
+      if (mediaStream) {
+        mediaStream.getTracks().forEach((t) => t.stop());
+        mediaStream = null;
+      }
+      mediaRecorder = null;
+    }
+
+    async function startRecording() {
+      if (!window.isSecureContext) {
+        setStatus("语音识别需要在 HTTPS 或 localhost 环境下运行。请通过 http://localhost 访问本页面。", "error");
+        return;
+      }
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setStatus("当前浏览器不支持麦克风录音。", "error");
+        return;
+      }
+
+      recordBtn.disabled = true;
+      setStatus("正在加载本地语音模型（首次约 75MB，仅需下载一次）…", "loading");
+
+      try {
+        await loadModel((pct) => setStatus("正在加载本地语音模型… " + pct + "%", "loading"));
+
+        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        transcript = "";
+        transcribeQueue = Promise.resolve();
+
+        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+          ? "audio/webm;codecs=opus"
+          : MediaRecorder.isTypeSupported("audio/webm")
+            ? "audio/webm"
+            : "";
+
+        mediaRecorder = mimeType
+          ? new MediaRecorder(mediaStream, { mimeType })
+          : new MediaRecorder(mediaStream);
+
+        mediaRecorder.ondataavailable = (event) => {
+          if (event.data.size > 0) {
+            enqueueTranscribe([event.data]);
+          }
+        };
+
+        mediaRecorder.onstop = () => {
+          releaseMedia();
+          isRecording = false;
+          recordBtn.textContent = "开始录音";
+          recordBtn.classList.remove("recording");
+          recordBtn.disabled = false;
+          if (!transcript) {
+            setStatus("已停止录音");
+          }
+        };
+
+        mediaRecorder.start(CHUNK_MS);
+        isRecording = true;
+        recordBtn.textContent = "停止录音";
+        recordBtn.classList.add("recording");
+        recordBtn.disabled = false;
+        setStatus("正在录音，请说话…", "listening");
+      } catch (err) {
+        releaseMedia();
+        recordBtn.disabled = false;
+        recordBtn.textContent = "开始录音";
+        recordBtn.classList.remove("recording");
+        isRecording = false;
+
+        if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
+          setStatus("麦克风权限被拒绝，请在浏览器设置中允许访问麦克风。", "error");
+        } else if (err.name === "NotFoundError") {
+          setStatus("未找到可用的麦克风设备。", "error");
+        } else {
+          setStatus("无法启动录音：" + err.message, "error");
+        }
+      }
+    }
+
+    function stopRecording() {
+      if (!mediaRecorder || mediaRecorder.state === "inactive") return;
+      recordBtn.disabled = true;
+      setStatus(transcript || "正在处理最后一段语音…", "listening");
+      mediaRecorder.requestData();
+      mediaRecorder.stop();
+    }
+
+    recordBtn.addEventListener("click", () => {
+      if (isRecording) {
+        stopRecording();
+      } else {
+        startRecording();
+      }
+    });
   </script>
 </body>
 </html>
