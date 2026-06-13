@@ -183,6 +183,60 @@
         if (historyStack.length > MAX_HISTORY) historyStack.shift();
       }
 
+      function undoCanvas() {
+        if (historyStack.length <= 1) return false;
+        redoStack.push(historyStack.pop());
+        ctx.putImageData(historyStack[historyStack.length - 1], 0, 0);
+        return true;
+      }
+
+      function redoCanvas() {
+        if (redoStack.length === 0) return false;
+        historyStack.push(redoStack.pop());
+        ctx.putImageData(historyStack[historyStack.length - 1], 0, 0);
+        return true;
+      }
+
+      const UNDO_PATTERN = /撤销|撤回|上一步|撤销上一步|取消上一步/;
+      const REDO_PATTERN = /重做|下一步|恢复上一步|重新恢复/;
+      const CLEAR_PATTERN = /清空画布|清空|清除画布|全部清除|重新开始|清屏|清除全部/;
+
+      function matchEditCommand(text) {
+        const t = normalizeVoiceText(text);
+        if (!t) return null;
+        if (UNDO_PATTERN.test(t)) return "undo";
+        if (REDO_PATTERN.test(t)) return "redo";
+        if (CLEAR_PATTERN.test(t)) return "clear";
+        return null;
+      }
+
+      function clearCanvas() {
+        pushHistory();
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      function tryEditCommand(text) {
+        const cmd = matchEditCommand(text);
+        if (!cmd) return false;
+        if (cmd === "undo") {
+          if (undoCanvas()) setStatus("已撤销上一步操作", "result");
+          else setStatus("没有可撤销的操作", "result");
+          return true;
+        }
+        if (cmd === "redo") {
+          if (redoCanvas()) setStatus("已重做", "result");
+          else setStatus("没有可重做的操作", "result");
+          return true;
+        }
+        if (cmd === "clear") {
+          clearCanvas();
+          setStatus("画布已清空", "result");
+          return true;
+        }
+        return false;
+      }
+
       initCanvasHistory();
 
       function setStatus(text, state) {
@@ -256,6 +310,11 @@
 
         if (chunk) {
           setStatus("听到：" + combined + (isFinal ? "" : "…"), "partial");
+        }
+
+        if (tryEditCommand(combined)) {
+          wakeTranscript = "";
+          return;
         }
 
         const cmd = matchIdleVoiceCommand(combined);
@@ -774,6 +833,11 @@
       }
 
       async function handleRecognizedText(text) {
+        if (tryEditCommand(text)) {
+          resumeIdleListening();
+          return;
+        }
+
         const drawingText = stripControlPhrases(text);
         if (!drawingText) {
           if (isStopCommand(text)) {
