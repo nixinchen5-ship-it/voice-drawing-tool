@@ -168,6 +168,23 @@
       let transcript = "";
       let wakeTranscript = "";
 
+      const MAX_HISTORY = 30;
+      let historyStack = [];
+      let redoStack = [];
+
+      function initCanvasHistory() {
+        historyStack = [ctx.getImageData(0, 0, canvas.width, canvas.height)];
+        redoStack = [];
+      }
+
+      function pushHistory() {
+        historyStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
+        redoStack = [];
+        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+      }
+
+      initCanvasHistory();
+
       function setStatus(text, state) {
         statusText.textContent = text;
         statusBar.className = "status-bar";
@@ -752,6 +769,7 @@
 
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
+        pushHistory();
         for (const shape of result.shapes) executeShape(shape);
       }
 
