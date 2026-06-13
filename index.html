@@ -172,6 +172,57 @@
       if (state) statusBar.classList.add(state);
     }
 
+    /** 修正常见语音识别错字 */
+    function correctTypos(text) {
+      if (!text) return "";
+
+      const replacements = [
+        ["化園", "画圆"],
+        ["畫園", "画圆"],
+        ["畫圓", "画圆"],
+        ["花园", "画圆"],
+      ];
+
+      let result = text;
+      for (const [wrong, correct] of replacements) {
+        result = result.split(wrong).join(correct);
+      }
+      return result;
+    }
+
+    /** 解析语音识别文本为绘图指令 */
+    function parseCommand(text) {
+      const normalized = text.trim().replace(/[。，！？、.\s]+$/g, "");
+      if (normalized.includes("画圆")) {
+        return { action: "circle", color: "black", radius: 50 };
+      }
+      return null;
+    }
+
+    /** 在画布中央绘制圆形 */
+    function drawCircle(command) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, command.radius, 0, Math.PI * 2);
+      ctx.strokeStyle = command.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
+    function executeCommand(command) {
+      if (command.action === "circle") {
+        drawCircle(command);
+      }
+    }
+
+    function handleRecognizedText(text) {
+      const corrected = correctTypos(text).trim();
+      setStatus(corrected || "（未识别到内容）", "result");
+      const command = parseCommand(corrected);
+      if (command) executeCommand(command);
+    }
+
     function updateButtonState() {
       const busy = isRecording || isTranscribing || !transcriber;
       recordBtn.disabled = busy && !isRecording;
@@ -322,7 +373,7 @@
         });
 
         const text = (result.text || "").trim();
-        setStatus(text || "（未识别到内容）", "result");
+        handleRecognizedText(text);
       } catch (err) {
         console.error(err);
         setStatus("识别失败：" + err.message, "error");
