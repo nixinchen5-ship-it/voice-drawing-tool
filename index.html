@@ -106,7 +106,7 @@
       <p>本工具仅通过语音操作，无需鼠标或键盘（首次需授权麦克风）。</p>
       <div class="hint-list">
         1. 唤醒：说「小画」<br>
-        2. 画画：先说「开始」，再说绘图指令，最后说「结束」<br>
+        2. 画画：先说「开始」，再说绘图指令，最后说「结束」（未说「开始」不解析绘图）<br>
         3. 撤销：说「撤销」或「撤销上一步」<br>
         4. 返回：说「返回」或「返回上一步」<br>
         5. 清空：说「清空画布」<br>
@@ -153,6 +153,8 @@
       const HELP_TEXT = "指令：①「小画」唤醒；②画画时「开始」→绘图指令→「结束」；"
         + "③「撤销」撤销上一步；④「返回」或「返回上一步」恢复；⑤「清空画布」；⑥「保存」。";
 
+      const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
+
       const WAKE_PATTERN = /小画|小话|校画/;
       const START_PATTERN = /^开始$/;
       const END_PATTERN = /(?:^|[。，！？、.])结束[。，！？、.\s]*$|^结束[。，！？、.\s]*$/;
@@ -163,6 +165,7 @@
       let isRecording = false;
       let micGranted = false;
       let isAwake = false;
+      let listenState = "wake";
       let appMode = "idle";
       let mediaStream = null;
       let audioContext = null;
@@ -334,29 +337,29 @@
       }
 
       function enterDrawingMode() {
+        listenState = "drawing";
         appMode = "drawing";
         isRecording = true;
         isAwake = true;
         transcript = "";
         wakeTranscript = "";
         resetSessionTiming();
-        setVoiceMode("recording", "录音中 — 先说绘图指令，说完说「结束」");
+        setVoiceMode("recording", "录音中 — 说绘图指令，说完说「结束」");
         setStatus("请说绘图指令，说完后说「结束」", "listening");
       }
 
-      function handleIdleAsrText(chunk, isFinal) {
+      function handleControlAsrText(chunk, isFinal) {
+        if (listenState === "drawing") return;
+
         const combined = isFinal
           ? (wakeTranscript += chunk, wakeTranscript)
           : wakeTranscript + chunk;
-
-        if (chunk) {
-          setStatus("听到：" + combined + (isFinal ? "" : "…"), "partial");
-        }
+        if (!chunk) return;
 
         if (matchEditCommand(combined)) {
           if (!isFinal) return;
           wakeTranscript = "";
-          if (!isAwake) {
+          if (listenState === "wake") {
             setStatus("请先说「小画」唤醒", "result");
             return;
           }
@@ -365,51 +368,86 @@
         }
 
         const cmd = matchIdleVoiceCommand(combined);
-        if (!cmd) {
-          if (isFinal && combined) {
+
+        if (listenState === "wake") {
+          if (cmd === "wake" && isFinal) {
             wakeTranscript = "";
-            setStatus("未识别指令 — 说「小画」唤醒", "result");
+            isAwake = true;
+            listenState = "control";
+            setVoiceMode("waiting", "已唤醒 — 说「开始」进入绘图录音");
+            setStatus("小画在听 — 说「开始」进入绘图（当前未收音）", "result");
+          } else if (isFinal && combined) {
+            wakeTranscript = "";
+            setStatus("请说「小画」唤醒", "result");
           }
           return;
         }
 
-        wakeTranscript = "";
-        if (cmd === "help") {
+        if (cmd === "start" && isFinal) {
+          wakeTranscript = "";
+          enterDrawingMode();
+          return;
+        }
+        if (cmd === "help" && isFinal) {
+          wakeTranscript = "";
           showHelp();
           return;
         }
-        if (cmd === "wake") {
-          isAwake = true;
-          setVoiceMode("waiting", "已唤醒 — 说「开始」，再说绘图指令，最后说「结束」");
-          setStatus("小画在听 — 说「开始」进入绘图", "result");
-          return;
-        }
-        if (cmd === "start") {
-          if (!isAwake) {
-            setStatus("请先说「小画」唤醒", "result");
-            return;
-          }
-          enterDrawingMode();
+        if (isFinal && combined) {
+          wakeTranscript = "";
+          setStatus("请说「开始」进入绘图，或说撤销/返回/清空/保存", "result");
         }
       }
 
-      async function startIdleListening() {
-        if (!micGranted || appMode === "drawing") return;
+      async function startListenSession(state) {
+        if (listenState === "drawing") return;
 
+        listenState = state;
         appMode = "idle";
         isRecording = false;
         wakeTranscript = "";
         transcript = "";
-        setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
+
+        if (state === "wake") {
+          isAwake = false;
+          setVoiceMode("waiting", "说「小画」唤醒");
+        } else {
+          isAwake = true;
+          setVoiceMode("waiting", "说「开始」进入绘图（未开始不收音）");
+        }
 
         try {
           setStatus("正在连接语音识别…", "partial");
           await connectAsrProxy();
-          asrWs.send(JSON.stringify({ type: "start" }));
           if (!mediaStream) await startMic();
+          asrWs.send(JSON.stringify({ type: "start" }));
         } catch (err) {
           setStatus((err.message || "无法连接语音识别") + " — 请确认已运行 npm run start:asr", "error");
-          setTimeout(startIdleListening, 3000);
+          setTimeout(() => startListenSession(state), 3000);
+        }
+      }
+
+      function startWakeListening() {
+        startListenSession("wake");
+      }
+
+      function startControlListening() {
+        startListenSession("control");
+      }
+
+      function resumeToControl() {
+        isAwake = true;
+        listenState = "control";
+        appMode = "idle";
+        isRecording = false;
+        wakeTranscript = "";
+        transcript = "";
+        setVoiceMode("waiting", "说「开始」进入绘图");
+        if (asrWs?.readyState === WebSocket.OPEN) {
+          asrWs.send(JSON.stringify({ type: "start" }));
+          setStatus("等待「开始」— 说「开始」后才会录制绘图指令", "listening");
+        } else {
+          startControlListening();
         }
       }
 
@@ -427,7 +465,7 @@
           permissionOverlay.classList.add("hidden");
           setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
           setStatus("麦克风已就绪 — 正在启动语音监听…", "partial");
-          startIdleListening();
+          startWakeListening();
         } catch (err) {
           const msg = err.name === "NotAllowedError"
             ? "麦克风权限被拒绝，请在浏览器设置中允许访问。"
@@ -483,10 +521,11 @@
         });
         audioContext = new AudioContext();
         const source = audioContext.createMediaStreamSource(mediaStream);
-        processor = audioContext.createScriptProcessor(4096, 1, 1);
+        processor = audioContext.createScriptProcessor(2048, 1, 1);
         processor.onaudioprocess = (e) => {
           if (!proxyReady || asrWs?.readyState !== WebSocket.OPEN) return;
-          if (appMode !== "idle" && !isRecording) return;
+          if (listenState === "drawing" && !isRecording) return;
+          if (listenState !== "wake" && listenState !== "control" && listenState !== "drawing") return;
           const channel = e.inputBuffer.getChannelData(0);
           const resampled = resampleTo16k(channel, audioContext.sampleRate);
           asrWs.send(floatTo16BitPCM(resampled));
@@ -508,7 +547,7 @@
       };
 
       const SHAPE_DEFS = [
-        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圈(?!锥|柱|台)|圆圈|圆形)(?!柱|锥|台)/ },
+        { type: "circle", pattern: /(?<![椭])圆(?!柱|锥|台|环)|圈(?!锥|柱|台)|圆圈|圆形/ },
         { type: "ellipse", pattern: /椭圆/ },
         { type: "rectangle", pattern: /(?:矩形|长方形|方形|方块|正方形)/ },
         { type: "triangle", pattern: /(?:三角形|三角(?!形|锥|体))/ },
@@ -651,8 +690,15 @@
           shape.radiusX = sized.width / 2 || defaults.radiusX;
           shape.radiusY = sized.height / 2 || defaults.radiusY;
         } else if (type === "rectangle") {
-          shape.width = sized.width;
-          shape.height = sized.height;
+          const isSquare = /正方形|方块/.test(text) && !/长方形|矩形/.test(text);
+          if (isSquare) {
+            const side = sized.width || sized.height || sized.size || 100;
+            shape.width = side;
+            shape.height = side;
+          } else {
+            shape.width = sized.width;
+            shape.height = sized.height;
+          }
         } else if (type === "triangle") shape.size = sized.size;
         else if (type === "line") {
           const len = sized.size || defaults.length;
@@ -682,9 +728,12 @@
       }
 
       function detectShapesInText(text) {
+        const normalized = normalizeInputText(text);
+        if (/椭圆/.test(normalized)) return ["ellipse"];
+
         const found = [];
         for (const def of SHAPE_DEFS) {
-          if (def.pattern.test(text)) found.push(def.type);
+          if (def.pattern.test(normalized)) found.push(def.type);
         }
         return found;
       }
@@ -709,6 +758,34 @@
         }
 
         return "未识别到可绘制的图形指令";
+      }
+
+      const UNSUPPORTED_IMAGERY = /猪|猴子|猴|小狗|小猫|动物|人形|人物|兔|鸟|鱼|龙|虎/;
+
+      function validateBeforeDraw(text, result) {
+        const normalized = normalizeInputText(text);
+        if (!result?.shapes?.length) {
+          return { ok: false, msg: getParseFailureMessage(text) + " — " + RETRY_HINT };
+        }
+
+        if (UNSUPPORTED_IMAGERY.test(normalized) && !parsePresetComposite(normalized)) {
+          return {
+            ok: false,
+            msg: "暂不支持该意象自动绘画（后续版本将优化）。请改用基础图形，例如：画一个圆、画一个正方形",
+          };
+        }
+
+        const hasIntent = DRAW_INTENT.test(normalized) || /我想画|我要画|帮我画|给我画/.test(normalized);
+        const hasPreset = !!parsePresetComposite(normalized);
+        if (!hasIntent && !hasPreset) {
+          return { ok: false, msg: "没听清绘图指令，请重新说：开始 → 具体图形 → 结束 — " + RETRY_HINT };
+        }
+
+        if (!hasPreset && !hasShapeMention(normalized)) {
+          return { ok: false, msg: getParseFailureMessage(text) + " — " + RETRY_HINT };
+        }
+
+        return { ok: true };
       }
 
       function parseRelativePosition(text, baseY) {
@@ -813,6 +890,10 @@
 
       async function parseCommand(text) {
         const input = normalizeInputText(text);
+        if (UNSUPPORTED_IMAGERY.test(input) && !parsePresetComposite(input)) {
+          sessionTiming.source = "规则";
+          return null;
+        }
         const ruleResult = parseCommandRules(input);
         if (!needsLLMFallback(input, ruleResult)) {
           sessionTiming.source = "规则";
@@ -960,8 +1041,6 @@
         }
       }
 
-      const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
-
       const LLM_CACHE_MAX = 50;
       const llmCache = new Map();
 
@@ -973,7 +1052,7 @@
 
       async function handleRecognizedText(text) {
         if (tryEditCommand(text)) {
-          resumeIdleListening();
+          resumeToControl();
           return;
         }
 
@@ -984,7 +1063,7 @@
           } else {
             setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容 — " + RETRY_HINT, "result");
           }
-          resumeIdleListening();
+          resumeToControl();
           return;
         }
         setStatus(drawingText + "（解析中…）", "partial");
@@ -993,7 +1072,8 @@
           const result = await parseCommand(drawingText);
           const parseEnd = performance.now();
           sessionTiming.parseMs = parseEnd - parseStart;
-          if (result?.shapes?.length) {
+          const validation = validateBeforeDraw(drawingText, result);
+          if (validation.ok) {
             const drawStart = performance.now();
             executeCommands(result);
             sessionTiming.drawMs = performance.now() - drawStart;
@@ -1005,19 +1085,16 @@
               "result"
             );
           } else {
-            setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "result");
+            setStatus(validation.msg, "result");
           }
         } catch (err) {
           setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "error");
         }
-        resumeIdleListening();
+        resumeToControl();
       }
 
       function resumeIdleListening() {
-        isAwake = true;
-        stopMic();
-        asrWs = null;
-        setTimeout(startIdleListening, 250);
+        resumeToControl();
       }
 
       function connectAsrProxy() {
@@ -1038,14 +1115,15 @@
           asrWs.onclose = () => {
             proxyReady = false;
             if (!micGranted) return;
-            if (appMode === "drawing" && isRecording) {
+            if (listenState === "drawing" && isRecording) {
               isRecording = false;
-              stopMic();
-              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
+              listenState = "control";
+              appMode = "idle";
+              setVoiceMode("waiting", "说「开始」进入绘图");
               setStatus("语音识别连接已断开", "error");
-              resumeIdleListening();
-            } else if (appMode === "idle") {
-              setTimeout(startIdleListening, 1500);
+              resumeToControl();
+            } else if (listenState !== "drawing") {
+              setTimeout(() => startListenSession(listenState === "control" ? "control" : "wake"), 1500);
             }
           };
           asrWs.onmessage = (event) => {
@@ -1058,27 +1136,30 @@
 
             if (msg.type === "ready") {
               proxyReady = true;
-              if (appMode === "idle") {
-                setStatus("持续聆听 — 说「小画」唤醒", "listening");
-              } else {
+              if (listenState === "drawing") {
                 setStatus("正在聆听 — 说出绘图指令，说完说「结束」", "listening");
+              } else if (listenState === "control") {
+                setStatus("等待「开始」— 说「开始」后才会录制绘图指令", "listening");
+              } else {
+                setStatus("等待「小画」唤醒 — 绘图录音未开始", "listening");
               }
               return;
             }
 
-            if (appMode === "idle") {
+            if (listenState !== "drawing") {
               if (msg.type === "partial" || msg.type === "final") {
-                handleIdleAsrText(msg.text || "", msg.type === "final");
+                handleControlAsrText(msg.text || "", msg.type === "final");
               } else if (msg.type === "finished") {
                 proxyReady = false;
-                stopMic();
-                asrWs = null;
-                startIdleListening();
+                if (listenState === "control") {
+                  startControlListening();
+                } else {
+                  startWakeListening();
+                }
               } else if (msg.type === "error") {
                 proxyReady = false;
-                stopMic();
                 setStatus(msg.message || "语音识别出错", "error");
-                setTimeout(startIdleListening, 2000);
+                setTimeout(() => startListenSession(listenState === "control" ? "control" : "wake"), 2000);
               }
               return;
             }
@@ -1106,11 +1187,9 @@
             if (msg.type === "finished") {
               proxyReady = false;
               isRecording = false;
+              listenState = "control";
               appMode = "idle";
-              stopMic();
-              asrWs = null;
               sessionTiming.asrEnd = performance.now();
-              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               handleRecognizedText(transcript);
               return;
             }
@@ -1118,12 +1197,10 @@
             if (msg.type === "error") {
               proxyReady = false;
               isRecording = false;
+              listenState = "control";
               appMode = "idle";
-              stopMic();
-              asrWs = null;
-              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               setStatus(msg.message || "语音识别出错", "error");
-              setTimeout(startIdleListening, 2000);
+              resumeToControl();
             }
           };
         });
@@ -1135,36 +1212,33 @@
           setStatus("请先点击授权麦克风。", "error");
           return;
         }
-        if (appMode === "idle" && proxyReady) {
+        if (listenState === "drawing" && proxyReady) {
           enterDrawingMode();
           return;
         }
         enterDrawingMode();
         try {
           await connectAsrProxy();
-          asrWs.send(JSON.stringify({ type: "start" }));
           if (!mediaStream) await startMic();
+          asrWs.send(JSON.stringify({ type: "start" }));
         } catch (err) {
           isRecording = false;
+          listenState = "control";
           appMode = "idle";
-          stopMic();
           setStatus((err.message || "无法启动语音识别") + " — 请先运行 npm run start:asr", "error");
-          startIdleListening();
+          startControlListening();
         }
       }
 
       function stopRecording() {
-        if (!isRecording || appMode !== "drawing") return;
+        if (!isRecording || listenState !== "drawing") return;
         isRecording = false;
         proxyReady = false;
-        setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
         setStatus("正在完成识别…", "partial");
 
         if (asrWs?.readyState === WebSocket.OPEN) {
           asrWs.send(JSON.stringify({ type: "stop" }));
         } else {
-          appMode = "idle";
-          stopMic();
           handleRecognizedText(transcript);
         }
       }
