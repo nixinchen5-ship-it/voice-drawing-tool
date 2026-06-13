@@ -137,36 +137,66 @@ const httpServer = createServer(async (req, res) => {
 
 const wss = new WebSocketServer({ server: httpServer, path: "/asr" });
 
+function safeCloseWebSocket(ws) {
+  if (!ws) return;
+  try {
+    if (ws.readyState === WebSocket.CONNECTING) {
+      ws.terminate();
+    } else if (ws.readyState === WebSocket.OPEN) {
+      ws.close();
+    }
+  } catch {
+    // CONNECTING 时 close() 可能抛错，terminate 后忽略即可
+  }
+}
+
 wss.on("connection", (clientWs) => {
   let dashWs = null;
   let taskId = null;
   let taskReady = false;
+  let startBusy = false;
+  let pendingStart = false;
 
   function closeDashScope() {
     taskReady = false;
     taskId = null;
-    if (dashWs) {
-      dashWs.removeAllListeners();
-      if (dashWs.readyState === WebSocket.OPEN || dashWs.readyState === WebSocket.CONNECTING) {
-        dashWs.close();
-      }
-      dashWs = null;
-    }
+    if (!dashWs) return;
+    const ws = dashWs;
+    dashWs = null;
+    safeCloseWebSocket(ws);
   }
 
   function connectDashScope() {
     return new Promise((resolve, reject) => {
-      dashWs = new WebSocket(DASHSCOPE_WS_URL, {
+      const ws = new WebSocket(DASHSCOPE_WS_URL, {
         headers: {
           Authorization: "Bearer " + API_KEY,
           "X-DashScope-DataInspection": "enable",
         },
       });
+      dashWs = ws;
+      let settled = false;
 
-      dashWs.on("open", () => resolve());
-      dashWs.on("error", (err) => reject(err));
+      const finish = (ok, err) => {
+        if (settled) return;
+        settled = true;
+        if (ok) resolve();
+        else reject(err || new Error("DashScope 连接已关闭"));
+      };
 
-      dashWs.on("message", (data) => {
+      ws.on("open", () => {
+        if (dashWs !== ws) {
+          finish(false, new Error("DashScope 连接已取消"));
+          return;
+        }
+        finish(true);
+      });
+
+      ws.on("error", (err) => finish(false, err));
+
+      ws.on("message", (data) => {
+        if (dashWs !== ws) return;
+
         let msg;
         try {
           msg = JSON.parse(data.toString());
@@ -195,7 +225,8 @@ wss.on("connection", (clientWs) => {
         if (event === "task-finished") {
           taskReady = false;
           sendJson(clientWs, { type: "finished" });
-          closeDashScope();
+          if (dashWs === ws) dashWs = null;
+          safeCloseWebSocket(ws);
           return;
         }
 
@@ -204,28 +235,48 @@ wss.on("connection", (clientWs) => {
             type: "error",
             message: msg.header?.error_message || "语音识别任务失败",
           });
-          closeDashScope();
+          if (dashWs === ws) dashWs = null;
+          safeCloseWebSocket(ws);
         }
       });
 
-      dashWs.on("close", () => {
+      ws.on("close", () => {
         taskReady = false;
-        dashWs = null;
+        if (dashWs === ws) dashWs = null;
+        finish(false, new Error("DashScope 连接已关闭"));
       });
     });
   }
 
   async function startTask() {
-    closeDashScope();
-    taskId = randomUUID();
-    taskReady = false;
+    if (startBusy) {
+      pendingStart = true;
+      return;
+    }
+    startBusy = true;
 
     try {
-      await connectDashScope();
-      dashWs.send(JSON.stringify(createRunTaskMessage(taskId)));
-    } catch (err) {
-      sendJson(clientWs, { type: "error", message: "连接 DashScope 失败：" + err.message });
-      closeDashScope();
+      do {
+        pendingStart = false;
+        closeDashScope();
+        const currentTaskId = randomUUID();
+        taskId = currentTaskId;
+        taskReady = false;
+
+        try {
+          await connectDashScope();
+          if (dashWs?.readyState === WebSocket.OPEN && taskId === currentTaskId) {
+            dashWs.send(JSON.stringify(createRunTaskMessage(currentTaskId)));
+          }
+        } catch (err) {
+          closeDashScope();
+          if (!pendingStart) {
+            sendJson(clientWs, { type: "error", message: "连接 DashScope 失败：" + err.message });
+          }
+        }
+      } while (pendingStart);
+    } finally {
+      startBusy = false;
     }
   }
 

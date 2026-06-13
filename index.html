@@ -162,6 +162,7 @@
 
       let asrWs = null;
       let proxyReady = false;
+      let asrStarting = false;
       let isRecording = false;
       let micGranted = false;
       let isAwake = false;
@@ -399,6 +400,13 @@
         }
       }
 
+      function requestAsrStart() {
+        if (asrStarting || proxyReady || asrWs?.readyState !== WebSocket.OPEN) return false;
+        asrStarting = true;
+        asrWs.send(JSON.stringify({ type: "start" }));
+        return true;
+      }
+
       async function startListenSession(state) {
         if (listenState === "drawing") return;
 
@@ -420,7 +428,7 @@
           setStatus("正在连接语音识别…", "partial");
           await connectAsrProxy();
           if (!mediaStream) await startMic();
-          asrWs.send(JSON.stringify({ type: "start" }));
+          requestAsrStart();
         } catch (err) {
           setStatus((err.message || "无法连接语音识别") + " — 请确认已运行 npm run start:asr", "error");
           setTimeout(() => startListenSession(state), 3000);
@@ -444,8 +452,9 @@
         transcript = "";
         setVoiceMode("waiting", "说「开始」进入绘图");
         if (asrWs?.readyState === WebSocket.OPEN) {
-          asrWs.send(JSON.stringify({ type: "start" }));
-          setStatus("等待「开始」— 说「开始」后才会录制绘图指令", "listening");
+          if (requestAsrStart()) {
+            setStatus("等待「开始」— 说「开始」后才会录制绘图指令", "listening");
+          }
         } else {
           startControlListening();
         }
@@ -1113,6 +1122,7 @@
           asrWs.onopen = () => resolve();
           asrWs.onerror = () => reject(new Error("无法连接语音识别代理"));
           asrWs.onclose = () => {
+            asrStarting = false;
             proxyReady = false;
             if (!micGranted) return;
             if (listenState === "drawing" && isRecording) {
@@ -1135,6 +1145,7 @@
             }
 
             if (msg.type === "ready") {
+              asrStarting = false;
               proxyReady = true;
               if (listenState === "drawing") {
                 setStatus("正在聆听 — 说出绘图指令，说完说「结束」", "listening");
@@ -1150,6 +1161,7 @@
               if (msg.type === "partial" || msg.type === "final") {
                 handleControlAsrText(msg.text || "", msg.type === "final");
               } else if (msg.type === "finished") {
+                asrStarting = false;
                 proxyReady = false;
                 if (listenState === "control") {
                   startControlListening();
@@ -1157,6 +1169,7 @@
                   startWakeListening();
                 }
               } else if (msg.type === "error") {
+                asrStarting = false;
                 proxyReady = false;
                 setStatus(msg.message || "语音识别出错", "error");
                 setTimeout(() => startListenSession(listenState === "control" ? "control" : "wake"), 2000);
@@ -1185,6 +1198,7 @@
             }
 
             if (msg.type === "finished") {
+              asrStarting = false;
               proxyReady = false;
               isRecording = false;
               listenState = "control";
@@ -1195,6 +1209,7 @@
             }
 
             if (msg.type === "error") {
+              asrStarting = false;
               proxyReady = false;
               isRecording = false;
               listenState = "control";
@@ -1220,7 +1235,7 @@
         try {
           await connectAsrProxy();
           if (!mediaStream) await startMic();
-          asrWs.send(JSON.stringify({ type: "start" }));
+          requestAsrStart();
         } catch (err) {
           isRecording = false;
           listenState = "control";
@@ -1233,6 +1248,7 @@
       function stopRecording() {
         if (!isRecording || listenState !== "drawing") return;
         isRecording = false;
+        asrStarting = false;
         proxyReady = false;
         setStatus("正在完成识别…", "partial");
 
