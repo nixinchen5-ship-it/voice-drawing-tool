@@ -155,7 +155,7 @@
 
       const WAKE_PATTERN = /小画|小话|校画/;
       const START_PATTERN = /^开始$/;
-      const STOP_PATTERN = /^结束$/;
+      const END_PATTERN = /(?:^|[。，！？、.])结束[。，！？、.\s]*$|^结束[。，！？、.\s]*$/;
       const HELP_PATTERN = /帮助|使用说明|命令列表/;
 
       let asrWs = null;
@@ -280,15 +280,19 @@
       }
 
       function stripControlPhrases(text) {
-        return normalizeText(text)
+        let t = normalizeText(text)
           .replace(/小画/g, "")
-          .replace(/^开始\s*/g, "")
-          .replace(/\s*结束$/g, "")
-          .trim();
+          .replace(/^开始[，,：:\s]*/g, "")
+          .replace(/^开始/g, "");
+        while (/[，,。.\s]*结束[。，！？、.\s]*$/.test(t)) {
+          t = t.replace(/[，,。.\s]*结束[。，！？、.\s]*$/g, "").trim();
+        }
+        return t.replace(/[。，！？、.\s]+$/g, "").trim();
       }
 
-      function isStopCommand(text) {
-        return STOP_PATTERN.test(normalizeVoiceText(text));
+      function containsEndCommand(text) {
+        const t = text.trim().replace(/\s+/g, "");
+        return END_PATTERN.test(t);
       }
 
       function matchIdleVoiceCommand(text) {
@@ -858,7 +862,7 @@
 
         const drawingText = stripControlPhrases(text);
         if (!drawingText) {
-          if (isStopCommand(text)) {
+          if (containsEndCommand(text)) {
             setStatus("已结束 — 说「开始」继续绘图", "result");
           } else {
             setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容", "result");
@@ -953,7 +957,7 @@
 
             if (msg.type === "partial") {
               const partial = msg.text || "";
-              if (isStopCommand(partial) || isStopCommand(transcript + partial)) {
+              if (containsEndCommand(partial) || containsEndCommand(transcript + partial)) {
                 stopRecording();
                 return;
               }
@@ -963,7 +967,7 @@
 
             if (msg.type === "final") {
               if (msg.text) transcript += msg.text;
-              if (isStopCommand(transcript)) {
+              if (containsEndCommand(transcript)) {
                 stopRecording();
                 return;
               }
