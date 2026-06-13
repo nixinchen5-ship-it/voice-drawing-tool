@@ -250,6 +250,9 @@
       if (normalized.includes("画圆")) {
         return { action: "circle", color: "black", radius: 50 };
       }
+      if (normalized.includes("画矩形") || normalized.includes("画方形")) {
+        return { action: "rectangle", color: "black", width: 100, height: 80 };
+      }
       return null;
     }
 
@@ -264,9 +267,20 @@
       ctx.stroke();
     }
 
+    /** 在画布中央绘制矩形 */
+    function drawRectangle(command) {
+      const x = canvas.width / 2 - command.width / 2;
+      const y = canvas.height / 2 - command.height / 2;
+      ctx.strokeStyle = command.color;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(x, y, command.width, command.height);
+    }
+
     function executeCommand(command) {
       if (command.action === "circle") {
         drawCircle(command);
+      } else if (command.action === "rectangle") {
+        drawRectangle(command);
       }
     }
 
