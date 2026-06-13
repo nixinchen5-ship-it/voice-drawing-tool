@@ -997,6 +997,9 @@
             const drawStart = performance.now();
             executeCommands(result);
             sessionTiming.drawMs = performance.now() - drawStart;
+            if (sessionTiming.asrEnd) {
+              sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
+            }
             setStatus(
               drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
               "result"
@@ -1014,7 +1017,7 @@
         isAwake = true;
         stopMic();
         asrWs = null;
-        setTimeout(startIdleListening, 400);
+        setTimeout(startIdleListening, 250);
       }
 
       function connectAsrProxy() {
@@ -1106,6 +1109,7 @@
               appMode = "idle";
               stopMic();
               asrWs = null;
+              sessionTiming.asrEnd = performance.now();
               setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               handleRecognizedText(transcript);
               return;
