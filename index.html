@@ -108,7 +108,7 @@
         1. 唤醒：说「小画」<br>
         2. 画画：先说「开始」，再说绘图指令，最后说「结束」<br>
         3. 撤销：说「撤销」或「撤销上一步」<br>
-        4. 返回：说「返回上一步」<br>
+        4. 返回：说「返回」或「返回上一步」<br>
         5. 清空：说「清空画布」<br>
         6. 保存：说「保存」<br>
         <small style="color:#888">需同时运行 npm run start:asr</small>
@@ -151,7 +151,7 @@
       const statusText = document.getElementById("statusText");
 
       const HELP_TEXT = "指令：①「小画」唤醒；②画画时「开始」→绘图指令→「结束」；"
-        + "③「撤销」撤销上一步；④「返回上一步」恢复；⑤「清空画布」；⑥「保存」。";
+        + "③「撤销」撤销上一步；④「返回」或「返回上一步」恢复；⑤「清空画布」；⑥「保存」。";
 
       const WAKE_PATTERN = /小画|小话|校画/;
       const START_PATTERN = /^开始$/;
@@ -182,7 +182,9 @@
       function pushHistory() {
         historyStack.push(ctx.getImageData(0, 0, canvas.width, canvas.height));
         redoStack = [];
-        if (historyStack.length > MAX_HISTORY) historyStack.shift();
+        if (historyStack.length > MAX_HISTORY) {
+          historyStack.splice(1, 1);
+        }
       }
 
       function undoCanvas() {
@@ -200,7 +202,7 @@
       }
 
       const UNDO_PATTERN = /撤销上一步指令|撤销上一步|撤销/;
-      const REDO_PATTERN = /返回上一步/;
+      const REDO_PATTERN = /返回上一步|^返回$/;
       const CLEAR_PATTERN = /清空画布/;
       const SAVE_PATTERN = /^保存$/;
 
@@ -215,9 +217,9 @@
       }
 
       function clearCanvas() {
-        pushHistory();
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
+        pushHistory();
       }
 
       function saveCanvas() {
@@ -329,6 +331,7 @@
         }
 
         if (matchEditCommand(combined)) {
+          if (!isFinal) return;
           wakeTranscript = "";
           if (!isAwake) {
             setStatus("请先说「小画」唤醒", "result");
@@ -850,8 +853,8 @@
 
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
-        pushHistory();
         for (const shape of result.shapes) executeShape(shape);
+        pushHistory();
       }
 
       async function handleRecognizedText(text) {
