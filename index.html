@@ -184,77 +184,408 @@
         processor.connect(audioContext.destination);
       }
 
-      /** 解析语音识别文本为绘图指令 */
-      function parseCommand(text) {
-        const normalized = text.trim().replace(/[。，！？、.\s]+$/g, "");
-        if (normalized.includes("画圆")) {
-          return { action: "circle", color: "black", radius: 50 };
+      const PARSE_API_URL = "http://" + location.hostname + ":8787/api/parse-drawing";
+      const CW = canvas.width;
+      const CH = canvas.height;
+
+      const DRAW_INTENT = /画|绘|绘制|描|画个|画一个|画一条|画一面|帮我画|给我画|需要.{0,4}(?:圆|方|矩|三角|线|星|箭|椭圆|多边形|形)/;
+      const COLOR_MAP = {
+        红: "red", 红色: "red", 蓝: "blue", 蓝色: "blue",
+        绿: "green", 绿色: "green", 黄: "yellow", 黄色: "yellow",
+        黑: "black", 黑色: "black", 白: "white", 白色: "white",
+        紫: "purple", 紫色: "purple", 橙: "orange", 橙色: "orange",
+      };
+
+      const SHAPE_DEFS = [
+        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圆圈|圆形)(?!柱|锥|台)/ },
+        { type: "ellipse", pattern: /椭圆/ },
+        { type: "rectangle", pattern: /(?:矩形|长方形|方形|方块|正方形)/ },
+        { type: "triangle", pattern: /三角形/ },
+        { type: "line", pattern: /(?:直线|线段|线(?!条箭头))/ },
+        { type: "star", pattern: /(?:星形|五角星|星星|星)/ },
+        { type: "arrow", pattern: /箭头/ },
+        { type: "arc", pattern: /(?:半圆|弧线|弧形)/ },
+        { type: "polygon", pattern: /(?:五边形|六边形|七边形|八边形|多边形)/ },
+      ];
+
+      function normalizeText(text) {
+        return text.trim().replace(/[。，！？、.\s]+$/g, "");
+      }
+
+      function parseColor(text) {
+        for (const [key, val] of Object.entries(COLOR_MAP)) {
+          if (text.includes(key)) return val;
         }
-        if (normalized.includes("画矩形") || normalized.includes("画方形")) {
-          return { action: "rectangle", color: "black", width: 100, height: 80 };
+        return "black";
+      }
+
+      function parseSize(text, defaults) {
+        let radius = null;
+        const radiusMatch = text.match(/(?:半径|r)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:像素|px)?(?:的)?(?:圆|半径)/);
+        if (radiusMatch) radius = parseFloat(radiusMatch[1] || radiusMatch[2]);
+
+        const widthMatch = text.match(/(?:宽|宽度)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:像素|px)?(?:的)?宽/);
+        const width = widthMatch ? parseFloat(widthMatch[1] || widthMatch[2]) : null;
+
+        const heightMatch = text.match(/(?:高|高度)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:像素|px)?(?:的)?高/);
+        const height = heightMatch ? parseFloat(heightMatch[1] || heightMatch[2]) : null;
+
+        const sizeMatch = text.match(/(?:边长|大小)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:像素|px)?(?:的)?(?:边|大小)/);
+        const size = sizeMatch ? parseFloat(sizeMatch[1] || sizeMatch[2]) : null;
+
+        let scale = 1;
+        if (/大一点|较大|大一些|大点/.test(text)) scale = 1.4;
+        else if (/小一点|较小|小一些|小点/.test(text)) scale = 0.7;
+        else if (/很大|超大|特别大/.test(text)) scale = 1.8;
+        else if (/很小|迷你|特别小/.test(text)) scale = 0.5;
+
+        return {
+          radius: (radius ?? defaults.radius) * scale,
+          width: (width ?? defaults.width) * scale,
+          height: (height ?? defaults.height) * scale,
+          size: (size ?? defaults.size) * scale,
+        };
+      }
+
+      function parsePosition(text) {
+        const margin = 80;
+        let x = CW / 2;
+        let y = CH / 2;
+
+        if (/左上|左上角/.test(text)) { x = margin; y = margin; }
+        else if (/右上|右上角/.test(text)) { x = CW - margin; y = margin; }
+        else if (/左下|左下角/.test(text)) { x = margin; y = CH - margin; }
+        else if (/右下|右下角/.test(text)) { x = CW - margin; y = CH - margin; }
+        else if (/左边|左侧|靠左/.test(text)) x = margin + 60;
+        else if (/右边|右侧|靠右/.test(text)) x = CW - margin - 60;
+        else if (/上边|上方|靠上|顶部/.test(text)) y = margin + 60;
+        else if (/下边|下方|靠下|底部/.test(text)) y = CH - margin - 60;
+        else if (/中间|居中|中央|中心/.test(text)) { x = CW / 2; y = CH / 2; }
+
+        const coordMatch = text.match(/(?:在)?\s*(\d+)\s*[,，]\s*(\d+)/);
+        if (coordMatch) {
+          x = Math.min(CW - 20, Math.max(20, parseInt(coordMatch[1], 10)));
+          y = Math.min(CH - 20, Math.max(20, parseInt(coordMatch[2], 10)));
         }
-        if (normalized.includes("画线")) {
-          return { action: "line", color: "black", x1: 100, y1: 100, x2: 500, y2: 300 };
+
+        return { x, y };
+      }
+
+      function defaultParams(type) {
+        switch (type) {
+          case "circle": return { radius: 50 };
+          case "ellipse": return { radiusX: 70, radiusY: 40 };
+          case "rectangle": return { width: 120, height: 80 };
+          case "triangle": return { size: 100 };
+          case "line": return { length: 160 };
+          case "star": return { radius: 50, points: 5 };
+          case "arrow": return { length: 120, direction: "right" };
+          case "arc": return { radius: 50 };
+          case "polygon": return { radius: 50, sides: 6 };
+          default: return {};
         }
-        if (normalized.includes("画三角形")) {
-          return { action: "triangle", color: "black", side: 100 };
+      }
+
+      function buildShape(type, text, posOverride) {
+        const pos = posOverride || parsePosition(text);
+        const color = parseColor(text);
+        const defaults = defaultParams(type);
+        const sized = parseSize(text, {
+          radius: defaults.radius || defaults.size || 50,
+          width: defaults.width || 120,
+          height: defaults.height || 80,
+          size: defaults.size || 100,
+        });
+
+        const shape = { type, x: pos.x, y: pos.y, color };
+
+        if (type === "circle") shape.radius = sized.radius;
+        else if (type === "ellipse") {
+          shape.radiusX = sized.width / 2 || defaults.radiusX;
+          shape.radiusY = sized.height / 2 || defaults.radiusY;
+        } else if (type === "rectangle") {
+          shape.width = sized.width;
+          shape.height = sized.height;
+        } else if (type === "triangle") shape.size = sized.size;
+        else if (type === "line") {
+          const len = sized.size || defaults.length;
+          shape.x1 = pos.x - len / 2;
+          shape.y1 = pos.y;
+          shape.x2 = pos.x + len / 2;
+          shape.y2 = pos.y;
+        } else if (type === "star") {
+          shape.radius = sized.radius;
+          shape.points = defaults.points;
+        } else if (type === "arrow") {
+          shape.length = sized.size || defaults.length;
+          if (/向左|朝左|左边箭头/.test(text)) shape.direction = "left";
+          else if (/向上|朝上/.test(text)) shape.direction = "up";
+          else if (/向下|朝下/.test(text)) shape.direction = "down";
+          else shape.direction = defaults.direction;
+        } else if (type === "arc") shape.radius = sized.radius;
+        else if (type === "polygon") {
+          shape.radius = sized.radius;
+          if (/五边形/.test(text)) shape.sides = 5;
+          else if (/七边形/.test(text)) shape.sides = 7;
+          else if (/八边形/.test(text)) shape.sides = 8;
+          else shape.sides = defaults.sides;
         }
+
+        return shape;
+      }
+
+      function detectShapesInText(text) {
+        const found = [];
+        for (const def of SHAPE_DEFS) {
+          if (def.pattern.test(text)) found.push(def.type);
+        }
+        return found;
+      }
+
+      function parseRelativePosition(text, baseY) {
+        if (/在上|上面|上方|顶部/.test(text)) return { x: CW / 2, y: baseY - 90 };
+        if (/在下|下面|下方|底部/.test(text)) return { x: CW / 2, y: baseY + 90 };
+        if (/在左|左边|左侧/.test(text)) return { x: CW / 2 - 120, y: baseY };
+        if (/在右|右边|右侧/.test(text)) return { x: CW / 2 + 120, y: baseY };
         return null;
       }
 
-      function drawCircle(command) {
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        ctx.beginPath();
-        ctx.arc(cx, cy, command.radius, 0, Math.PI * 2);
-        ctx.strokeStyle = command.color;
+      function parsePresetComposite(text) {
+        if (!/房子|小屋|房屋/.test(text)) return null;
+        const color = parseColor(text);
+        const baseY = CH / 2 + 30;
+        const roofPos = parseRelativePosition(text.replace(/矩形|方形|正方形.*$/, ""), baseY - 60) || { x: CW / 2, y: baseY - 70 };
+        const bodyPos = parseRelativePosition(text.replace(/^.*?(三角形|三角).*?/, ""), baseY + 40) || { x: CW / 2, y: baseY + 50 };
+        return {
+          shapes: [
+            { type: "triangle", x: roofPos.x, y: roofPos.y, size: 100, color },
+            { type: "rectangle", x: bodyPos.x, y: bodyPos.y, width: 120, height: 90, color },
+          ],
+        };
+      }
+
+      function parseMultiPartRules(text) {
+        const parts = text.split(/[，,；;然后|接着|再|并且|以及|和]/).map((p) => p.trim()).filter(Boolean);
+        if (parts.length < 2) return null;
+
+        const shapes = [];
+        for (const part of parts) {
+          if (!DRAW_INTENT.test(part) && !SHAPE_DEFS.some((d) => d.pattern.test(part))) continue;
+          const types = detectShapesInText(part);
+          for (const type of types) {
+            shapes.push(buildShape(type, part));
+          }
+        }
+        return shapes.length >= 2 ? { shapes } : null;
+      }
+
+      function parseCommandRules(text) {
+        const normalized = normalizeText(text);
+        if (!normalized) return null;
+
+        const preset = parsePresetComposite(normalized);
+        if (preset) return preset;
+
+        const multi = parseMultiPartRules(normalized);
+        if (multi) return multi;
+
+        const hasIntent = DRAW_INTENT.test(normalized);
+        const types = detectShapesInText(normalized);
+        if (!hasIntent && types.length === 0) return null;
+        if (types.length === 0) return null;
+
+        const shapes = types.map((type) => buildShape(type, normalized));
+        return { shapes };
+      }
+
+      function needsLLMFallback(text, ruleResult) {
+        if (!ruleResult) return true;
+        const normalized = normalizeText(text);
+        if (/房子|小车|树|太阳|笑脸|复合|场景/.test(normalized)) return true;
+        if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return true;
+        return false;
+      }
+
+      async function parseCommandWithLLM(text) {
+        const response = await fetch(PARSE_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text }),
+        });
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          throw new Error(err.error || "LLM 解析失败");
+        }
+        return response.json();
+      }
+
+      async function parseCommand(text) {
+        const ruleResult = parseCommandRules(text);
+        if (!needsLLMFallback(text, ruleResult)) return ruleResult;
+        try {
+          setStatus(normalizeText(text) + "（AI 解析中…）", "partial");
+          return await parseCommandWithLLM(text);
+        } catch (err) {
+          console.warn("LLM fallback failed:", err);
+          return ruleResult;
+        }
+      }
+
+      function strokeShape(color) {
+        ctx.strokeStyle = color || "black";
         ctx.lineWidth = 2;
+      }
+
+      function drawCircle(shape) {
+        ctx.beginPath();
+        ctx.arc(shape.x, shape.y, shape.radius || 50, 0, Math.PI * 2);
+        strokeShape(shape.color);
         ctx.stroke();
       }
 
-      function drawRectangle(command) {
-        const x = canvas.width / 2 - command.width / 2;
-        const y = canvas.height / 2 - command.height / 2;
-        ctx.strokeStyle = command.color;
-        ctx.lineWidth = 2;
-        ctx.strokeRect(x, y, command.width, command.height);
-      }
-
-      function drawLine(command) {
+      function drawEllipse(shape) {
         ctx.beginPath();
-        ctx.moveTo(command.x1, command.y1);
-        ctx.lineTo(command.x2, command.y2);
-        ctx.strokeStyle = command.color;
-        ctx.lineWidth = 2;
+        ctx.ellipse(shape.x, shape.y, shape.radiusX || 60, shape.radiusY || 40, 0, 0, Math.PI * 2);
+        strokeShape(shape.color);
         ctx.stroke();
       }
 
-      function drawTriangle(command) {
-        const cx = canvas.width / 2;
-        const cy = canvas.height / 2;
-        const h = command.side * Math.sqrt(3) / 2;
+      function drawRectangle(shape) {
+        const w = shape.width || 120;
+        const h = shape.height || 80;
+        strokeShape(shape.color);
+        ctx.strokeRect(shape.x - w / 2, shape.y - h / 2, w, h);
+      }
+
+      function drawLine(shape) {
         ctx.beginPath();
-        ctx.moveTo(cx, cy - (2 * h) / 3);
-        ctx.lineTo(cx - command.side / 2, cy + h / 3);
-        ctx.lineTo(cx + command.side / 2, cy + h / 3);
+        ctx.moveTo(shape.x1, shape.y1);
+        ctx.lineTo(shape.x2, shape.y2);
+        strokeShape(shape.color);
+        ctx.stroke();
+      }
+
+      function drawTriangle(shape) {
+        const size = shape.size || 100;
+        const h = size * Math.sqrt(3) / 2;
+        ctx.beginPath();
+        ctx.moveTo(shape.x, shape.y - (2 * h) / 3);
+        ctx.lineTo(shape.x - size / 2, shape.y + h / 3);
+        ctx.lineTo(shape.x + size / 2, shape.y + h / 3);
         ctx.closePath();
-        ctx.strokeStyle = command.color;
-        ctx.lineWidth = 2;
+        strokeShape(shape.color);
         ctx.stroke();
       }
 
-      function executeCommand(command) {
-        if (command.action === "circle") drawCircle(command);
-        else if (command.action === "rectangle") drawRectangle(command);
-        else if (command.action === "line") drawLine(command);
-        else if (command.action === "triangle") drawTriangle(command);
+      function drawStar(shape) {
+        const outerR = shape.radius || 50;
+        const innerR = outerR * 0.4;
+        const points = shape.points || 5;
+        ctx.beginPath();
+        for (let i = 0; i < points * 2; i++) {
+          const r = i % 2 === 0 ? outerR : innerR;
+          const a = (Math.PI / points) * i - Math.PI / 2;
+          const px = shape.x + r * Math.cos(a);
+          const py = shape.y + r * Math.sin(a);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        strokeShape(shape.color);
+        ctx.stroke();
       }
 
-      function handleRecognizedText(text) {
-        const display = text.trim();
-        setStatus(display || "（未识别到内容）", "result");
-        const command = parseCommand(display);
-        if (command) executeCommand(command);
+      function drawArrow(shape) {
+        const len = shape.length || 120;
+        const dir = shape.direction || "right";
+        let x1 = shape.x, y1 = shape.y, x2 = shape.x, y2 = shape.y;
+        if (dir === "right") { x1 -= len / 2; x2 += len / 2; }
+        else if (dir === "left") { x1 += len / 2; x2 -= len / 2; }
+        else if (dir === "up") { y1 += len / 2; y2 -= len / 2; }
+        else if (dir === "down") { y1 -= len / 2; y2 += len / 2; }
+
+        ctx.beginPath();
+        ctx.moveTo(x1, y1);
+        ctx.lineTo(x2, y2);
+        strokeShape(shape.color);
+        ctx.stroke();
+
+        const head = 12;
+        ctx.beginPath();
+        if (dir === "right") {
+          ctx.moveTo(x2, y2); ctx.lineTo(x2 - head, y2 - head / 2); ctx.lineTo(x2 - head, y2 + head / 2);
+        } else if (dir === "left") {
+          ctx.moveTo(x2, y2); ctx.lineTo(x2 + head, y2 - head / 2); ctx.lineTo(x2 + head, y2 + head / 2);
+        } else if (dir === "up") {
+          ctx.moveTo(x2, y2); ctx.lineTo(x2 - head / 2, y2 + head); ctx.lineTo(x2 + head / 2, y2 + head);
+        } else {
+          ctx.moveTo(x2, y2); ctx.lineTo(x2 - head / 2, y2 - head); ctx.lineTo(x2 + head / 2, y2 - head);
+        }
+        ctx.closePath();
+        ctx.fillStyle = shape.color || "black";
+        ctx.fill();
+      }
+
+      function drawArc(shape) {
+        ctx.beginPath();
+        ctx.arc(shape.x, shape.y, shape.radius || 50, Math.PI, 0);
+        strokeShape(shape.color);
+        ctx.stroke();
+      }
+
+      function drawPolygon(shape) {
+        const sides = shape.sides || 6;
+        const r = shape.radius || 50;
+        ctx.beginPath();
+        for (let i = 0; i < sides; i++) {
+          const a = (Math.PI * 2 / sides) * i - Math.PI / 2;
+          const px = shape.x + r * Math.cos(a);
+          const py = shape.y + r * Math.sin(a);
+          if (i === 0) ctx.moveTo(px, py);
+          else ctx.lineTo(px, py);
+        }
+        ctx.closePath();
+        strokeShape(shape.color);
+        ctx.stroke();
+      }
+
+      function executeShape(shape) {
+        switch (shape.type) {
+          case "circle": drawCircle(shape); break;
+          case "ellipse": drawEllipse(shape); break;
+          case "rectangle": drawRectangle(shape); break;
+          case "line": drawLine(shape); break;
+          case "triangle": drawTriangle(shape); break;
+          case "star": drawStar(shape); break;
+          case "arrow": drawArrow(shape); break;
+          case "arc": drawArc(shape); break;
+          case "polygon": drawPolygon(shape); break;
+        }
+      }
+
+      function executeCommands(result) {
+        if (!result?.shapes?.length) return;
+        for (const shape of result.shapes) executeShape(shape);
+      }
+
+      async function handleRecognizedText(text) {
+        const display = normalizeText(text);
+        if (!display) {
+          setStatus("（未识别到内容）", "result");
+          return;
+        }
+        setStatus(display + "（解析中…）", "partial");
+        try {
+          const result = await parseCommand(display);
+          if (result?.shapes?.length) {
+            executeCommands(result);
+            setStatus(display + " ✓ 已绘制 " + result.shapes.length + " 个图形", "result");
+          } else {
+            setStatus(display + " — 未识别到可绘制的图形指令", "result");
+          }
+        } catch (err) {
+          setStatus(display + " — 解析失败：" + err.message, "error");
+        }
       }
 
       function connectAsrProxy() {
