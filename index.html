@@ -666,6 +666,28 @@
         return found;
       }
 
+      function hasShapeMention(text) {
+        return SHAPE_DEFS.some((d) => d.pattern.test(text));
+      }
+
+      function getParseFailureMessage(text) {
+        const normalized = normalizeInputText(text);
+        const hasDrawIntent = DRAW_INTENT.test(normalized) || /我想画|我要画|帮我画|给我画/.test(normalized);
+
+        if (hasDrawIntent && !hasShapeMention(normalized)) {
+          if (/大|小|左|右|上|下|中间|居中|红|蓝|绿|黄|黑|白|紫|橙/.test(normalized)) {
+            return "请说明要画什么图形，例如：画一个红色的大圆";
+          }
+          return "未识别到图形类型，请说明画什么，例如：画圆、画矩形、画三角形";
+        }
+
+        if (hasDrawIntent && hasShapeMention(normalized)) {
+          return "未能完全理解该指令，请补充位置或大小，例如：在左边画一个大一点的圆";
+        }
+
+        return "未识别到可绘制的图形指令";
+      }
+
       function parseRelativePosition(text, baseY) {
         if (/在上|上面|上方|顶部/.test(text)) return { x: CW / 2, y: baseY - 90 };
         if (/在下|下面|下方|底部/.test(text)) return { x: CW / 2, y: baseY + 90 };
@@ -888,6 +910,8 @@
         }
       }
 
+      const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
+
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
         for (const shape of result.shapes) executeShape(shape);
@@ -917,10 +941,10 @@
             executeCommands(result);
             setStatus(drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形", "result");
           } else {
-            setStatus(drawingText + " — 未识别到可绘制的图形指令", "result");
+            setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "result");
           }
         } catch (err) {
-          setStatus(drawingText + " — 解析失败：" + err.message, "error");
+          setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "error");
         }
         resumeIdleListening();
       }
