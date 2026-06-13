@@ -772,27 +772,43 @@
       }
 
       async function parseCommandWithLLM(text) {
+        const cacheKey = normalizeInputText(text);
+        if (llmCache.has(cacheKey)) {
+          sessionTiming.source = "缓存";
+          return llmCache.get(cacheKey);
+        }
+
         const response = await fetch(PARSE_API_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify({ text: cacheKey }),
         });
         if (!response.ok) {
           const err = await response.json().catch(() => ({}));
           throw new Error(err.error || "LLM 解析失败");
         }
-        return response.json();
+        const result = await response.json();
+        llmCache.set(cacheKey, result);
+        if (llmCache.size > LLM_CACHE_MAX) {
+          llmCache.delete(llmCache.keys().next().value);
+        }
+        sessionTiming.source = "AI";
+        return result;
       }
 
       async function parseCommand(text) {
         const input = normalizeInputText(text);
         const ruleResult = parseCommandRules(input);
-        if (!needsLLMFallback(input, ruleResult)) return ruleResult;
+        if (!needsLLMFallback(input, ruleResult)) {
+          sessionTiming.source = "规则";
+          return ruleResult;
+        }
         try {
           setStatus(input + "（AI 解析中…）", "partial");
           return await parseCommandWithLLM(input);
         } catch (err) {
           console.warn("LLM fallback failed:", err);
+          sessionTiming.source = "规则";
           return ruleResult;
         }
       }
@@ -930,6 +946,9 @@
       }
 
       const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
+
+      const LLM_CACHE_MAX = 50;
+      const llmCache = new Map();
 
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
