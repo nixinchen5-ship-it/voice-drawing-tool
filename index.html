@@ -4,6 +4,13 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>AI语音绘图工具</title>
+  <!--
+    Whisper 模型说明（whisper-base，约 206 MB 量化版）：
+    首次使用时会从 Hugging Face 自动下载并缓存到浏览器 IndexedDB。
+    若需离线使用，请手动下载模型文件到项目 models/ 目录：
+      https://huggingface.co/onnx-community/whisper-base
+    下载后将 onnx/ 子目录放到 models/onnx-community/whisper-base/onnx/ 即可。
+  -->
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
@@ -25,6 +32,7 @@
       padding: 6px 16px; font-size: 0.875rem; font-family: inherit;
       border: 1px solid #d9d9d9; border-radius: 6px;
       background: #fff; color: #1a1a1a; cursor: pointer;
+      user-select: none; touch-action: none;
       transition: background 0.15s, border-color 0.15s;
     }
     .toolbar button:hover:not(:disabled) { background: #f5f5f5; border-color: #bbb; }
@@ -39,8 +47,7 @@
       font-size: 0.9375rem; line-height: 1.5; color: #595959;
       word-break: break-all;
     }
-    .status-bar.listening { color: #1a1a1a; }
-    .status-bar.loading { color: #0958d9; background: #e6f4ff; border-color: #91caff; }
+    .status-bar.active { color: #1a1a1a; }
     .status-bar.error { color: #cf1322; background: #fff2f0; border-color: #ffccc7; }
     .canvas-wrapper {
       width: 800px; height: 500px; background: #fff;
@@ -54,192 +61,230 @@
   <div class="app">
     <h1>AI语音绘图工具</h1>
     <div class="toolbar" id="toolbar" aria-label="工具栏">
-      <button type="button" id="recordBtn">开始录音</button>
+      <button type="button" id="recordBtn" disabled>按住说话</button>
     </div>
     <div class="status-bar" id="statusBar" role="status" aria-live="polite">
-      点击「开始录音」进行语音识别（首次使用需下载本地语音模型）
+      正在加载 Whisper 模型…
     </div>
     <div class="canvas-wrapper">
       <canvas id="drawingCanvas" width="800" height="500"></canvas>
     </div>
   </div>
+
   <script type="module">
+    import { pipeline, env } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0";
+
+    // ONNX Runtime WASM 路径（CDN）
+    env.useBrowserCache = true;
+    env.allowLocalModels = true;
+    env.localModelPath = "./models/";
+    env.backends.onnx.wasm.wasmPaths =
+      "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.4.0/dist/";
+
+    const WHISPER_MODEL = "onnx-community/whisper-base";
+    const TARGET_SAMPLE_RATE = 16000;
+    const MIN_RECORD_MS = 300;
+
     const canvas = document.getElementById("drawingCanvas");
     const ctx = canvas.getContext("2d");
     ctx.fillStyle = "#ffffff";
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
-    const TRANSFORMERS_CDN = "https://cdn.jsdelivr.net/npm/@xenova/transformers@2.17.2";
-    const WHISPER_MODEL = "Xenova/whisper-base";
-    const CHUNK_MS = 4000;
-
     const recordBtn = document.getElementById("recordBtn");
     const statusBar = document.getElementById("statusBar");
 
     let transcriber = null;
-    let modelLoadPromise = null;
-    let mediaRecorder = null;
-    let mediaStream = null;
     let isRecording = false;
-    let transcript = "";
-    let transcribeQueue = Promise.resolve();
+    let isTranscribing = false;
+    let mediaStream = null;
+    let mediaRecorder = null;
+    let audioChunks = [];
+    let recordStartTime = 0;
 
     function setStatus(text, type) {
       statusBar.textContent = text;
-      statusBar.classList.toggle("listening", type === "listening");
-      statusBar.classList.toggle("loading", type === "loading");
+      statusBar.classList.toggle("active", type === "active");
       statusBar.classList.toggle("error", type === "error");
     }
 
-    async function loadModel(onProgress) {
-      if (transcriber) return transcriber;
-      if (modelLoadPromise) return modelLoadPromise;
-
-      modelLoadPromise = (async () => {
-        const { pipeline } = await import(TRANSFORMERS_CDN);
-        transcriber = await pipeline("automatic-speech-recognition", WHISPER_MODEL, {
-          quantized: true,
-          progress_callback: (data) => {
-            if (data.status === "progress" && data.total) {
-              const pct = Math.round((data.loaded / data.total) * 100);
-              onProgress(pct);
-            }
-          }
-        });
-        return transcriber;
-      })();
-
-      return modelLoadPromise;
+    function updateButtonState() {
+      const busy = isRecording || isTranscribing || !transcriber;
+      recordBtn.disabled = busy && !isRecording;
+      if (isRecording) {
+        recordBtn.textContent = "松开发送";
+        recordBtn.classList.add("recording");
+      } else {
+        recordBtn.textContent = "按住说话";
+        recordBtn.classList.remove("recording");
+      }
     }
 
-    async function transcribeBlob(chunks) {
-      const blob = new Blob(chunks, { type: chunks[0].type || "audio/webm" });
-      if (blob.size < 1000) return "";
-      const url = URL.createObjectURL(blob);
+    async function loadWhisperModel() {
       try {
-        const result = await transcriber(url, {
-          language: "chinese",
-          task: "transcribe"
+        setStatus("正在加载 Whisper 模型（首次约需下载 206 MB，请耐心等待）…");
+        transcriber = await pipeline("automatic-speech-recognition", WHISPER_MODEL, {
+          dtype: "q8",
+          progress_callback: (progress) => {
+            if (progress.status === "progress" && progress.total) {
+              const pct = Math.round((progress.loaded / progress.total) * 100);
+              setStatus(`正在下载模型… ${pct}%`);
+            } else if (progress.status === "done") {
+              setStatus("模型组件加载完成…");
+            }
+          },
         });
-        return (result.text || "").trim();
-      } finally {
-        URL.revokeObjectURL(url);
+        recordBtn.disabled = false;
+        setStatus("按住下方按钮说话，松开后显示识别结果");
+      } catch (err) {
+        console.error(err);
+        setStatus(
+          "模型加载失败：" + err.message +
+          "。请检查网络，或手动下载模型到 models/ 目录（见 HTML 注释中的链接）。",
+          "error"
+        );
       }
     }
 
-    function enqueueTranscribe(chunks) {
-      transcribeQueue = transcribeQueue.then(async () => {
-        const pending = transcript;
-        if (pending) setStatus(pending + " …", "listening");
-        try {
-          const text = await transcribeBlob(chunks);
-          if (text) {
-            transcript = pending ? pending + text : text;
-            setStatus(transcript, "listening");
-          } else if (pending) {
-            setStatus(pending, "listening");
-          }
-        } catch (err) {
-          console.error(err);
-          setStatus("识别失败：" + err.message, "error");
+    /** 将 AudioBuffer 重采样为 16 kHz 单声道 Float32Array */
+    async function resampleTo16kMono(audioBuffer) {
+      const duration = audioBuffer.duration;
+      const frameCount = Math.ceil(duration * TARGET_SAMPLE_RATE);
+      const offline = new OfflineAudioContext(1, frameCount, TARGET_SAMPLE_RATE);
+
+      const monoBuffer = offline.createBuffer(1, audioBuffer.length, audioBuffer.sampleRate);
+      const monoData = monoBuffer.getChannelData(0);
+
+      if (audioBuffer.numberOfChannels === 1) {
+        audioBuffer.copyFromChannel(monoData, 0);
+      } else {
+        const left = audioBuffer.getChannelData(0);
+        const right = audioBuffer.getChannelData(1);
+        for (let i = 0; i < left.length; i++) {
+          monoData[i] = (left[i] + right[i]) * 0.5;
         }
-      });
-      return transcribeQueue;
+      }
+
+      const source = offline.createBufferSource();
+      source.buffer = monoBuffer;
+      source.connect(offline.destination);
+      source.start();
+      const rendered = await offline.startRendering();
+      return rendered.getChannelData(0);
     }
 
-    function releaseMedia() {
-      if (mediaStream) {
-        mediaStream.getTracks().forEach((t) => t.stop());
-        mediaStream = null;
+    /** 将录音 Blob 解码并重采样为 16 kHz 单声道 */
+    async function blobTo16kMono(blob) {
+      const arrayBuffer = await blob.arrayBuffer();
+      const audioCtx = new AudioContext();
+      try {
+        const decoded = await audioCtx.decodeAudioData(arrayBuffer);
+        return await resampleTo16kMono(decoded);
+      } finally {
+        await audioCtx.close();
       }
-      mediaRecorder = null;
     }
 
     async function startRecording() {
-      if (!window.isSecureContext) {
-        setStatus("语音识别需要在 HTTPS 或 localhost 环境下运行。请通过 http://localhost 访问本页面。", "error");
-        return;
-      }
-      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-        setStatus("当前浏览器不支持麦克风录音。", "error");
-        return;
-      }
+      if (isRecording || isTranscribing || !transcriber) return;
 
-      recordBtn.disabled = true;
-      setStatus("正在加载本地语音模型（首次约 75MB，仅需下载一次）…", "loading");
+      if (!window.isSecureContext) {
+        setStatus("录音需要在 HTTPS 或 localhost 环境下运行。", "error");
+        return;
+      }
 
       try {
-        await loadModel((pct) => setStatus("正在加载本地语音模型… " + pct + "%", "loading"));
-
-        mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        transcript = "";
-        transcribeQueue = Promise.resolve();
-
-        const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
-          ? "audio/webm;codecs=opus"
-          : MediaRecorder.isTypeSupported("audio/webm")
-            ? "audio/webm"
-            : "";
-
-        mediaRecorder = mimeType
-          ? new MediaRecorder(mediaStream, { mimeType })
-          : new MediaRecorder(mediaStream);
-
-        mediaRecorder.ondataavailable = (event) => {
-          if (event.data.size > 0) {
-            enqueueTranscribe([event.data]);
-          }
+        mediaStream = await navigator.mediaDevices.getUserMedia({
+          audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+        });
+        audioChunks = [];
+        mediaRecorder = new MediaRecorder(mediaStream);
+        mediaRecorder.ondataavailable = (e) => {
+          if (e.data.size > 0) audioChunks.push(e.data);
         };
-
-        mediaRecorder.onstop = () => {
-          releaseMedia();
-          isRecording = false;
-          recordBtn.textContent = "开始录音";
-          recordBtn.classList.remove("recording");
-          recordBtn.disabled = false;
-          if (!transcript) {
-            setStatus("已停止录音");
-          }
-        };
-
-        mediaRecorder.start(CHUNK_MS);
+        mediaRecorder.start();
+        recordStartTime = Date.now();
         isRecording = true;
-        recordBtn.textContent = "停止录音";
-        recordBtn.classList.add("recording");
-        recordBtn.disabled = false;
-        setStatus("正在录音，请说话…", "listening");
+        updateButtonState();
+        setStatus("正在录音…", "active");
       } catch (err) {
-        releaseMedia();
-        recordBtn.disabled = false;
-        recordBtn.textContent = "开始录音";
-        recordBtn.classList.remove("recording");
-        isRecording = false;
+        const msg = err.name === "NotAllowedError"
+          ? "麦克风权限被拒绝，请在浏览器设置中允许访问麦克风。"
+          : "无法启动录音：" + err.message;
+        setStatus(msg, "error");
+      }
+    }
 
-        if (err.name === "NotAllowedError" || err.name === "PermissionDeniedError") {
-          setStatus("麦克风权限被拒绝，请在浏览器设置中允许访问麦克风。", "error");
-        } else if (err.name === "NotFoundError") {
-          setStatus("未找到可用的麦克风设备。", "error");
-        } else {
-          setStatus("无法启动录音：" + err.message, "error");
+    async function stopRecording() {
+      if (!isRecording || !mediaRecorder) return;
+      isRecording = false;
+      updateButtonState();
+
+      const elapsed = Date.now() - recordStartTime;
+      if (elapsed < MIN_RECORD_MS) {
+        mediaRecorder.stop();
+        mediaStream.getTracks().forEach((t) => t.stop());
+        setStatus("录音时间太短，请按住按钮说话。");
+        return;
+      }
+
+      setStatus("正在识别…", "active");
+      isTranscribing = true;
+      updateButtonState();
+
+      try {
+        const blob = await new Promise((resolve, reject) => {
+          mediaRecorder.onstop = () => resolve(new Blob(audioChunks, { type: mediaRecorder.mimeType }));
+          mediaRecorder.onerror = reject;
+          mediaRecorder.stop();
+        });
+        mediaStream.getTracks().forEach((t) => t.stop());
+
+        const audioData = await blobTo16kMono(blob);
+        if (audioData.length === 0) {
+          setStatus("未录到有效音频，请重试。");
+          return;
         }
+
+        const result = await transcriber(audioData, {
+          language: "chinese",
+          task: "transcribe",
+        });
+
+        const text = (result.text || "").trim();
+        setStatus(text || "（未识别到内容）", "active");
+      } catch (err) {
+        console.error(err);
+        setStatus("识别失败：" + err.message, "error");
+      } finally {
+        isTranscribing = false;
+        updateButtonState();
       }
     }
 
-    function stopRecording() {
-      if (!mediaRecorder || mediaRecorder.state === "inactive") return;
-      recordBtn.disabled = true;
-      setStatus(transcript || "正在处理最后一段语音…", "listening");
-      mediaRecorder.requestData();
-      mediaRecorder.stop();
-    }
-
-    recordBtn.addEventListener("click", () => {
-      if (isRecording) {
-        stopRecording();
-      } else {
-        startRecording();
-      }
+    // 按住录音，松开识别
+    recordBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      startRecording();
     });
+    recordBtn.addEventListener("mouseup", stopRecording);
+    recordBtn.addEventListener("mouseleave", () => {
+      if (isRecording) stopRecording();
+    });
+    recordBtn.addEventListener("touchstart", (e) => {
+      e.preventDefault();
+      startRecording();
+    }, { passive: false });
+    recordBtn.addEventListener("touchend", (e) => {
+      e.preventDefault();
+      stopRecording();
+    });
+    recordBtn.addEventListener("touchcancel", (e) => {
+      e.preventDefault();
+      stopRecording();
+    });
+    recordBtn.addEventListener("contextmenu", (e) => e.preventDefault());
+
+    loadWhisperModel();
   </script>
 </body>
 </html>
