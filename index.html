@@ -253,6 +253,9 @@
       if (normalized.includes("画矩形") || normalized.includes("画方形")) {
         return { action: "rectangle", color: "black", width: 100, height: 80 };
       }
+      if (normalized.includes("画线")) {
+        return { action: "line", color: "black", x1: 100, y1: 100, x2: 500, y2: 300 };
+      }
       return null;
     }
 
@@ -276,11 +279,23 @@
       ctx.strokeRect(x, y, command.width, command.height);
     }
 
+    /** 绘制直线 */
+    function drawLine(command) {
+      ctx.beginPath();
+      ctx.moveTo(command.x1, command.y1);
+      ctx.lineTo(command.x2, command.y2);
+      ctx.strokeStyle = command.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
     function executeCommand(command) {
       if (command.action === "circle") {
         drawCircle(command);
       } else if (command.action === "rectangle") {
         drawRectangle(command);
+      } else if (command.action === "line") {
+        drawLine(command);
       }
     }
 
