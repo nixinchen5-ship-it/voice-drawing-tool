@@ -105,11 +105,12 @@
       <h2>纯语音绘图</h2>
       <p>本工具仅通过语音操作，无需鼠标或键盘（首次需授权麦克风）。</p>
       <div class="hint-list">
-        唤醒：说「小画」或「开始画画」<br>
-        开始录音：说「开始」<br>
-        结束录音：说「结束」或「停止」<br>
-        编辑：说「撤销」「重做」「清空画布」「保存图片」<br>
-        帮助：说「帮助」<br>
+        1. 唤醒：说「小画」<br>
+        2. 画画：先说「开始」，再说绘图指令，最后说「结束」<br>
+        3. 撤销：说「撤销」或「撤销上一步」<br>
+        4. 返回：说「返回上一步」<br>
+        5. 清空：说「清空画布」<br>
+        6. 保存：说「保存」<br>
         <small style="color:#888">需同时运行 npm run start:asr</small>
       </div>
       <button type="button" id="grantMicBtn">允许麦克风并开始</button>
@@ -119,7 +120,7 @@
     <h1>AI语音绘图工具</h1>
     <div class="voice-hints" id="voiceHints" aria-label="语音提示">
       <span class="mode-badge waiting" id="modeBadge">待唤醒</span>
-      <span id="voiceHintText">授权后将持续聆听唤醒词「小画」或「开始画画」</span>
+      <span id="voiceHintText">授权后说「小画」唤醒；画画时先说「开始」、再说指令、最后说「结束」</span>
     </div>
     <div class="speech-panel">
       <div class="status-bar" id="statusBar" role="status" aria-live="polite">
@@ -149,14 +150,13 @@
       const statusBar = document.getElementById("statusBar");
       const statusText = document.getElementById("statusText");
 
-      const HELP_TEXT = "支持指令：唤醒「小画」「开始画画」；「开始」进入录音；「结束」停止；"
-        + "绘图如「画一个红色圆」「画矩形」「画房子」；"
-        + "编辑：「撤销」「重做」「清空画布」「保存图片」；说「帮助」可再次查看。";
+      const HELP_TEXT = "指令：①「小画」唤醒；②画画时「开始」→绘图指令→「结束」；"
+        + "③「撤销」撤销上一步；④「返回上一步」恢复；⑤「清空画布」；⑥「保存」。";
 
-      const WAKE_PATTERN = /小画|小话|校画|开始画画/;
-      const START_PATTERN = /^开始$|^开始说话$|^开始录音$/;
-      const STOP_PATTERN = /结束|停止说话|停止录音|结束说话|结束画画|^停止$/;
-      const HELP_PATTERN = /帮助|你能做什么|怎么用|使用说明|命令列表/;
+      const WAKE_PATTERN = /小画|小话|校画/;
+      const START_PATTERN = /^开始$/;
+      const STOP_PATTERN = /^结束$/;
+      const HELP_PATTERN = /帮助|使用说明|命令列表/;
 
       let asrWs = null;
       let proxyReady = false;
@@ -199,16 +199,16 @@
         return true;
       }
 
-      const UNDO_PATTERN = /撤销|撤回|上一步|撤销上一步|取消上一步/;
-      const REDO_PATTERN = /重做|下一步|恢复上一步|重新恢复/;
-      const CLEAR_PATTERN = /清空画布|清空|清除画布|全部清除|重新开始|清屏|清除全部/;
-      const SAVE_PATTERN = /保存图片|保存|导出图片|导出|下载图片|下载/;
+      const UNDO_PATTERN = /撤销上一步指令|撤销上一步|撤销/;
+      const REDO_PATTERN = /返回上一步/;
+      const CLEAR_PATTERN = /清空画布/;
+      const SAVE_PATTERN = /^保存$/;
 
       function matchEditCommand(text) {
         const t = normalizeVoiceText(text);
         if (!t) return null;
-        if (UNDO_PATTERN.test(t)) return "undo";
         if (REDO_PATTERN.test(t)) return "redo";
+        if (UNDO_PATTERN.test(t)) return "undo";
         if (CLEAR_PATTERN.test(t)) return "clear";
         if (SAVE_PATTERN.test(t)) return "save";
         return null;
@@ -231,13 +231,13 @@
         const cmd = matchEditCommand(text);
         if (!cmd) return false;
         if (cmd === "undo") {
-          if (undoCanvas()) setStatus("已撤销上一步操作", "result");
+          if (undoCanvas()) setStatus("已撤销上一步", "result");
           else setStatus("没有可撤销的操作", "result");
           return true;
         }
         if (cmd === "redo") {
-          if (redoCanvas()) setStatus("已重做", "result");
-          else setStatus("没有可重做的操作", "result");
+          if (redoCanvas()) setStatus("已返回上一步", "result");
+          else setStatus("没有可返回的操作", "result");
           return true;
         }
         if (cmd === "clear") {
@@ -247,7 +247,7 @@
         }
         if (cmd === "save") {
           saveCanvas();
-          setStatus("图片已导出下载", "result");
+          setStatus("已保存", "result");
           return true;
         }
         return false;
@@ -282,10 +282,8 @@
       function stripControlPhrases(text) {
         return normalizeText(text)
           .replace(/小画/g, "")
-          .replace(/开始画画/g, "")
-          .replace(/开始说话/g, "")
-          .replace(/^(开始|结束|停止)\s*/g, "")
-          .replace(/\s*(结束|停止|结束说话|停止说话|结束画画)$/g, "")
+          .replace(/^开始\s*/g, "")
+          .replace(/\s*结束$/g, "")
           .trim();
       }
 
@@ -299,14 +297,12 @@
         if (HELP_PATTERN.test(t)) return "help";
         if (WAKE_PATTERN.test(t)) return "wake";
         if (START_PATTERN.test(t)) return "start";
-        if (/^开始/.test(t) && !/开始画/.test(t)) return "start";
-        if (isStopCommand(t)) return "stop";
         return null;
       }
 
       function showHelp() {
         setStatus(HELP_TEXT, "result");
-        setVoiceMode("waiting", "说「开始」进入录音，或说「小画」唤醒");
+        setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
       }
 
       function enterDrawingMode() {
@@ -315,8 +311,8 @@
         isAwake = true;
         transcript = "";
         wakeTranscript = "";
-        setVoiceMode("recording", "录音中 — 描述要画的内容，说「结束」停止");
-        setStatus("请说出绘图指令，说完后说「结束」", "listening");
+        setVoiceMode("recording", "录音中 — 先说绘图指令，说完说「结束」");
+        setStatus("请说绘图指令，说完后说「结束」", "listening");
       }
 
       function handleIdleAsrText(chunk, isFinal) {
@@ -328,8 +324,13 @@
           setStatus("听到：" + combined + (isFinal ? "" : "…"), "partial");
         }
 
-        if (tryEditCommand(combined)) {
+        if (matchEditCommand(combined)) {
           wakeTranscript = "";
+          if (!isAwake) {
+            setStatus("请先说「小画」唤醒", "result");
+            return;
+          }
+          tryEditCommand(combined);
           return;
         }
 
@@ -337,7 +338,7 @@
         if (!cmd) {
           if (isFinal && combined) {
             wakeTranscript = "";
-            setStatus("未识别指令 — 说「小画」「开始画画」或「开始」", "result");
+            setStatus("未识别指令 — 说「小画」唤醒", "result");
           }
           return;
         }
@@ -349,14 +350,15 @@
         }
         if (cmd === "wake") {
           isAwake = true;
-          setVoiceMode("waiting", "已唤醒 — 说「开始」后描述绘图，说完说「结束」");
+          setVoiceMode("waiting", "已唤醒 — 说「开始」，再说绘图指令，最后说「结束」");
           setStatus("小画在听 — 说「开始」进入绘图", "result");
-          if (/开始画画/.test(normalizeVoiceText(combined))) {
-            enterDrawingMode();
-          }
           return;
         }
         if (cmd === "start") {
+          if (!isAwake) {
+            setStatus("请先说「小画」唤醒", "result");
+            return;
+          }
           enterDrawingMode();
         }
       }
@@ -368,7 +370,7 @@
         isRecording = false;
         wakeTranscript = "";
         transcript = "";
-        setVoiceMode("waiting", "说「小画」或「开始画画」唤醒，说「开始」进入录音");
+        setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
 
         try {
           setStatus("正在连接语音识别…", "partial");
@@ -393,7 +395,7 @@
           stream.getTracks().forEach((t) => t.stop());
           micGranted = true;
           permissionOverlay.classList.add("hidden");
-          setVoiceMode("waiting", "说「小画」或「开始画画」唤醒，说「开始」进入录音");
+          setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
           setStatus("麦克风已就绪 — 正在启动语音监听…", "partial");
           startIdleListening();
         } catch (err) {
@@ -907,7 +909,7 @@
             if (appMode === "drawing" && isRecording) {
               isRecording = false;
               stopMic();
-              setVoiceMode("waiting", "说「开始」进入录音");
+              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               setStatus("语音识别连接已断开", "error");
               resumeIdleListening();
             } else if (appMode === "idle") {
@@ -925,9 +927,9 @@
             if (msg.type === "ready") {
               proxyReady = true;
               if (appMode === "idle") {
-                setStatus("持续聆听 — 说「小画」或「开始画画」唤醒", "listening");
+                setStatus("持续聆听 — 说「小画」唤醒", "listening");
               } else {
-                setStatus("正在聆听 — 说出绘图指令，说「结束」停止", "listening");
+                setStatus("正在聆听 — 说出绘图指令，说完说「结束」", "listening");
               }
               return;
             }
@@ -975,7 +977,7 @@
               appMode = "idle";
               stopMic();
               asrWs = null;
-              setVoiceMode("waiting", "说「开始」进入录音");
+              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               handleRecognizedText(transcript);
               return;
             }
@@ -986,7 +988,7 @@
               appMode = "idle";
               stopMic();
               asrWs = null;
-              setVoiceMode("waiting", "说「开始」进入录音");
+              setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               setStatus(msg.message || "语音识别出错", "error");
               setTimeout(startIdleListening, 2000);
             }
@@ -1022,7 +1024,7 @@
         if (!isRecording || appMode !== "drawing") return;
         isRecording = false;
         proxyReady = false;
-        setVoiceMode("waiting", "说「开始」进入录音");
+        setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
         setStatus("正在完成识别…", "partial");
 
         if (asrWs?.readyState === WebSocket.OPEN) {
