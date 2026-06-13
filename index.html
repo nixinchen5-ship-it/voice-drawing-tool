@@ -500,6 +500,34 @@
         return text.trim().replace(/[。，！？、.\s]+$/g, "");
       }
 
+      const TRAD_TO_SIMP = {
+        畫: "画", 繪: "绘", 圓: "圆", 園: "圆", 紅: "红", 藍: "蓝", 綠: "绿",
+        黃: "黄", 橢: "椭", 長: "长", 線: "线", 個: "个", 橫: "横", 豎: "竖",
+        顆: "颗", 們: "们",
+      };
+
+      const ASR_TYPO_FIXES = [
+        ["化圆", "画圆"], ["化一个圆", "画一个圆"], ["话圆", "画圆"], ["画元", "画圆"],
+        ["画园", "画圆"], ["圆型", "圆形"], ["方型", "方形"], ["矩型", "矩形"],
+        ["三角型", "三角形"], ["星型", "星形"],
+      ];
+
+      function toSimplified(text) {
+        return text.replace(/./g, (c) => TRAD_TO_SIMP[c] || c);
+      }
+
+      function fixAsrTypos(text) {
+        let t = text;
+        for (const [wrong, right] of ASR_TYPO_FIXES) {
+          t = t.split(wrong).join(right);
+        }
+        return t;
+      }
+
+      function normalizeInputText(text) {
+        return fixAsrTypos(toSimplified(normalizeText(text)));
+      }
+
       function parseColor(text) {
         for (const [key, val] of Object.entries(COLOR_MAP)) {
           if (text.includes(key)) return val;
@@ -668,7 +696,7 @@
       }
 
       function parseCommandRules(text) {
-        const normalized = normalizeText(text);
+        const normalized = normalizeInputText(text);
         if (!normalized) return null;
 
         const preset = parsePresetComposite(normalized);
@@ -688,7 +716,7 @@
 
       function needsLLMFallback(text, ruleResult) {
         if (!ruleResult) return true;
-        const normalized = normalizeText(text);
+        const normalized = normalizeInputText(text);
         if (/房子|小车|树|太阳|笑脸|复合|场景/.test(normalized)) return true;
         if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return true;
         return false;
@@ -708,11 +736,12 @@
       }
 
       async function parseCommand(text) {
-        const ruleResult = parseCommandRules(text);
-        if (!needsLLMFallback(text, ruleResult)) return ruleResult;
+        const input = normalizeInputText(text);
+        const ruleResult = parseCommandRules(input);
+        if (!needsLLMFallback(input, ruleResult)) return ruleResult;
         try {
-          setStatus(normalizeText(text) + "（AI 解析中…）", "partial");
-          return await parseCommandWithLLM(text);
+          setStatus(input + "（AI 解析中…）", "partial");
+          return await parseCommandWithLLM(input);
         } catch (err) {
           console.warn("LLM fallback failed:", err);
           return ruleResult;
