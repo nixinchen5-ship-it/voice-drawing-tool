@@ -929,7 +929,7 @@
           if (containsEndCommand(text)) {
             setStatus("已结束 — 说「开始」继续绘图", "result");
           } else {
-            setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容", "result");
+            setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容 — " + RETRY_HINT, "result");
           }
           resumeIdleListening();
           return;
