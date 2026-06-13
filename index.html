@@ -170,6 +170,28 @@
       let transcript = "";
       let wakeTranscript = "";
 
+      const sessionTiming = { asrEnd: 0, parseMs: 0, drawMs: 0, responseMs: 0, source: "" };
+
+      function resetSessionTiming() {
+        sessionTiming.asrEnd = 0;
+        sessionTiming.parseMs = 0;
+        sessionTiming.drawMs = 0;
+        sessionTiming.responseMs = 0;
+        sessionTiming.source = "";
+      }
+
+      function formatTimingSuffix() {
+        if (!sessionTiming.parseMs && !sessionTiming.drawMs) return "";
+        const parts = [];
+        if (sessionTiming.responseMs > 0) {
+          parts.push("响应 " + Math.round(sessionTiming.responseMs) + "ms");
+        }
+        parts.push("解析 " + Math.round(sessionTiming.parseMs) + "ms");
+        parts.push("绘制 " + Math.round(sessionTiming.drawMs) + "ms");
+        if (sessionTiming.source) parts.push(sessionTiming.source);
+        return "（" + parts.join(" · ") + "）";
+      }
+
       const MAX_HISTORY = 30;
       let historyStack = [];
       let redoStack = [];
@@ -317,6 +339,7 @@
         isAwake = true;
         transcript = "";
         wakeTranscript = "";
+        resetSessionTiming();
         setVoiceMode("recording", "录音中 — 先说绘图指令，说完说「结束」");
         setStatus("请说绘图指令，说完后说「结束」", "listening");
       }
@@ -744,36 +767,63 @@
         return { shapes };
       }
 
+      const LLM_COMPOSITE_PATTERN = /小车|树|太阳|笑脸|复合|场景|风景|交通/;
+
+      function hasHighRuleConfidence(text, ruleResult) {
+        if (!ruleResult?.shapes?.length) return false;
+        const normalized = normalizeInputText(text);
+        if (LLM_COMPOSITE_PATTERN.test(normalized)) return false;
+        if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return false;
+        return hasShapeMention(normalized) || !!parsePresetComposite(normalized);
+      }
+
       function needsLLMFallback(text, ruleResult) {
         if (!ruleResult) return true;
+        if (hasHighRuleConfidence(text, ruleResult)) return false;
         const normalized = normalizeInputText(text);
-        if (/房子|小车|树|太阳|笑脸|复合|场景/.test(normalized)) return true;
-        if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return true;
+        if (LLM_COMPOSITE_PATTERN.test(normalized)) return true;
+        if (/在上|在下|左边.*右边|组合/.test(normalized)) return true;
         return false;
       }
 
       async function parseCommandWithLLM(text) {
+        const cacheKey = normalizeInputText(text);
+        if (llmCache.has(cacheKey)) {
+          sessionTiming.source = "缓存";
+          return llmCache.get(cacheKey);
+        }
+
         const response = await fetch(PARSE_API_URL, {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text }),
+          body: JSON.stringify({ text: cacheKey }),
         });
         if (!response.ok) {
           const err = await response.json().catch(() => ({}));
           throw new Error(err.error || "LLM 解析失败");
         }
-        return response.json();
+        const result = await response.json();
+        llmCache.set(cacheKey, result);
+        if (llmCache.size > LLM_CACHE_MAX) {
+          llmCache.delete(llmCache.keys().next().value);
+        }
+        sessionTiming.source = "AI";
+        return result;
       }
 
       async function parseCommand(text) {
         const input = normalizeInputText(text);
         const ruleResult = parseCommandRules(input);
-        if (!needsLLMFallback(input, ruleResult)) return ruleResult;
+        if (!needsLLMFallback(input, ruleResult)) {
+          sessionTiming.source = "规则";
+          return ruleResult;
+        }
         try {
           setStatus(input + "（AI 解析中…）", "partial");
           return await parseCommandWithLLM(input);
         } catch (err) {
           console.warn("LLM fallback failed:", err);
+          sessionTiming.source = "规则";
           return ruleResult;
         }
       }
@@ -912,6 +962,9 @@
 
       const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
 
+      const LLM_CACHE_MAX = 50;
+      const llmCache = new Map();
+
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
         for (const shape of result.shapes) executeShape(shape);
@@ -936,10 +989,21 @@
         }
         setStatus(drawingText + "（解析中…）", "partial");
         try {
+          const parseStart = performance.now();
           const result = await parseCommand(drawingText);
+          const parseEnd = performance.now();
+          sessionTiming.parseMs = parseEnd - parseStart;
           if (result?.shapes?.length) {
+            const drawStart = performance.now();
             executeCommands(result);
-            setStatus(drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形", "result");
+            sessionTiming.drawMs = performance.now() - drawStart;
+            if (sessionTiming.asrEnd) {
+              sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
+            }
+            setStatus(
+              drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
+              "result"
+            );
           } else {
             setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "result");
           }
@@ -953,7 +1017,7 @@
         isAwake = true;
         stopMic();
         asrWs = null;
-        setTimeout(startIdleListening, 400);
+        setTimeout(startIdleListening, 250);
       }
 
       function connectAsrProxy() {
@@ -1045,6 +1109,7 @@
               appMode = "idle";
               stopMic();
               asrWs = null;
+              sessionTiming.asrEnd = performance.now();
               setVoiceMode("waiting", "说「小画」唤醒；画画时「开始」→指令→「结束」");
               handleRecognizedText(transcript);
               return;
