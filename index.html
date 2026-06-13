@@ -170,6 +170,24 @@
       let transcript = "";
       let wakeTranscript = "";
 
+      const sessionTiming = { asrEnd: 0, parseMs: 0, drawMs: 0, source: "" };
+
+      function resetSessionTiming() {
+        sessionTiming.asrEnd = 0;
+        sessionTiming.parseMs = 0;
+        sessionTiming.drawMs = 0;
+        sessionTiming.source = "";
+      }
+
+      function formatTimingSuffix() {
+        if (!sessionTiming.asrEnd) return "";
+        const totalMs = Math.round(sessionTiming.parseMs + sessionTiming.drawMs);
+        const parts = [`解析 ${Math.round(sessionTiming.parseMs)}ms`, `绘制 ${Math.round(sessionTiming.drawMs)}ms`];
+        if (totalMs > 0) parts.push(`总计 ${totalMs}ms`);
+        if (sessionTiming.source) parts.push(sessionTiming.source);
+        return "（" + parts.join(" · ") + "）";
+      }
+
       const MAX_HISTORY = 30;
       let historyStack = [];
       let redoStack = [];
@@ -317,6 +335,7 @@
         isAwake = true;
         transcript = "";
         wakeTranscript = "";
+        resetSessionTiming();
         setVoiceMode("recording", "录音中 — 先说绘图指令，说完说「结束」");
         setStatus("请说绘图指令，说完后说「结束」", "listening");
       }
@@ -936,10 +955,18 @@
         }
         setStatus(drawingText + "（解析中…）", "partial");
         try {
+          const parseStart = performance.now();
           const result = await parseCommand(drawingText);
+          const parseEnd = performance.now();
+          sessionTiming.parseMs = parseEnd - parseStart;
           if (result?.shapes?.length) {
+            const drawStart = performance.now();
             executeCommands(result);
-            setStatus(drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形", "result");
+            sessionTiming.drawMs = performance.now() - drawStart;
+            setStatus(
+              drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
+              "result"
+            );
           } else {
             setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "result");
           }
