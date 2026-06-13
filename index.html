@@ -108,7 +108,8 @@
         唤醒：说「小画」或「开始画画」<br>
         开始录音：说「开始」<br>
         结束录音：说「结束」或「停止」<br>
-        帮助：说「帮助」
+        帮助：说「帮助」<br>
+        <small style="color:#888">需同时运行 npm run start:asr</small>
       </div>
       <button type="button" id="grantMicBtn">允许麦克风并开始</button>
     </div>
@@ -150,7 +151,7 @@
       const HELP_TEXT = "支持指令：唤醒「小画」「开始画画」；「开始」进入录音；「结束」停止；"
         + "绘图如「画一个红色圆」「画矩形」「画房子」；说「帮助」可再次查看。";
 
-      const WAKE_PATTERN = /小画|开始画画/;
+      const WAKE_PATTERN = /小画|小话|校画|开始画画/;
       const START_PATTERN = /^开始$|^开始说话$|^开始录音$/;
       const STOP_PATTERN = /结束|停止说话|停止录音|结束说话|结束画画|^停止$/;
       const HELP_PATTERN = /帮助|你能做什么|怎么用|使用说明|命令列表/;
@@ -160,15 +161,12 @@
       let isRecording = false;
       let micGranted = false;
       let isAwake = false;
+      let appMode = "idle";
       let mediaStream = null;
       let audioContext = null;
       let processor = null;
       let transcript = "";
-      let pendingStart = false;
-      let wakeRecognition = null;
-      let wakeListening = false;
-
-      const SpeechRecognition = window.SpeechRecognition || window.webkitSpeechRecognition;
+      let wakeTranscript = "";
 
       function setStatus(text, state) {
         statusText.textContent = text;
@@ -213,7 +211,8 @@
         if (!t) return null;
         if (HELP_PATTERN.test(t)) return "help";
         if (WAKE_PATTERN.test(t)) return "wake";
-        if (START_PATTERN.test(t) || (t === "开始")) return "start";
+        if (START_PATTERN.test(t)) return "start";
+        if (/^开始/.test(t) && !/开始画/.test(t)) return "start";
         if (isStopCommand(t)) return "stop";
         return null;
       }
@@ -223,76 +222,70 @@
         setVoiceMode("waiting", "说「开始」进入录音，或说「小画」唤醒");
       }
 
-      function stopWakeListener() {
-        wakeListening = false;
-        if (wakeRecognition) {
-          try { wakeRecognition.stop(); } catch (_) { /* already stopped */ }
+      function enterDrawingMode() {
+        appMode = "drawing";
+        isRecording = true;
+        isAwake = true;
+        transcript = "";
+        wakeTranscript = "";
+        setVoiceMode("recording", "录音中 — 描述要画的内容，说「结束」停止");
+        setStatus("请说出绘图指令，说完后说「结束」", "listening");
+      }
+
+      function handleIdleAsrText(chunk, isFinal) {
+        const combined = isFinal
+          ? (wakeTranscript += chunk, wakeTranscript)
+          : wakeTranscript + chunk;
+
+        if (chunk) {
+          setStatus("听到：" + combined + (isFinal ? "" : "…"), "partial");
+        }
+
+        const cmd = matchIdleVoiceCommand(combined);
+        if (!cmd) {
+          if (isFinal && combined) {
+            wakeTranscript = "";
+            setStatus("未识别指令 — 说「小画」「开始画画」或「开始」", "result");
+          }
+          return;
+        }
+
+        wakeTranscript = "";
+        if (cmd === "help") {
+          showHelp();
+          return;
+        }
+        if (cmd === "wake") {
+          isAwake = true;
+          setVoiceMode("waiting", "已唤醒 — 说「开始」后描述绘图，说完说「结束」");
+          setStatus("小画在听 — 说「开始」进入绘图", "result");
+          if (/开始画画/.test(normalizeVoiceText(combined))) {
+            enterDrawingMode();
+          }
+          return;
+        }
+        if (cmd === "start") {
+          enterDrawingMode();
         }
       }
 
-      function startWakeListener() {
-        if (!micGranted || isRecording || !SpeechRecognition) return;
-        if (wakeListening) return;
+      async function startIdleListening() {
+        if (!micGranted || appMode === "drawing") return;
 
-        wakeRecognition = new SpeechRecognition();
-        wakeRecognition.lang = "zh-CN";
-        wakeRecognition.continuous = true;
-        wakeRecognition.interimResults = true;
-
-        wakeRecognition.onresult = (event) => {
-          if (isRecording) return;
-          let heard = "";
-          for (let i = event.resultIndex; i < event.results.length; i++) {
-            heard += event.results[i][0].transcript;
-          }
-          if (!heard) return;
-
-          const cmd = matchIdleVoiceCommand(heard);
-          if (cmd === "help") {
-            showHelp();
-            return;
-          }
-          if (cmd === "wake") {
-            isAwake = true;
-            setVoiceMode("waiting", "已唤醒 — 说「开始」，然后描述要画的内容，说完说「结束」");
-            setStatus("小画在听 — 说「开始」进入绘图录音", "result");
-            if (/开始画画/.test(normalizeVoiceText(heard))) {
-              startRecording();
-            }
-            return;
-          }
-          if (cmd === "start") {
-            isAwake = true;
-            startRecording();
-            return;
-          }
-        };
-
-        wakeRecognition.onerror = (event) => {
-          if (event.error === "not-allowed") {
-            setStatus("麦克风权限被拒绝，请刷新页面重新授权。", "error");
-            micGranted = false;
-            permissionOverlay.classList.remove("hidden");
-            return;
-          }
-          if (event.error !== "aborted" && event.error !== "no-speech") {
-            console.warn("Wake listener error:", event.error);
-          }
-        };
-
-        wakeRecognition.onend = () => {
-          wakeListening = false;
-          if (micGranted && !isRecording) {
-            setTimeout(startWakeListener, 400);
-          }
-        };
+        appMode = "idle";
+        isRecording = false;
+        wakeTranscript = "";
+        transcript = "";
+        setVoiceMode("waiting", "说「小画」或「开始画画」唤醒，说「开始」进入录音");
 
         try {
-          wakeRecognition.start();
-          wakeListening = true;
+          setStatus("正在连接语音识别…", "partial");
+          await connectAsrProxy();
+          asrWs.send(JSON.stringify({ type: "start" }));
+          if (!mediaStream) await startMic();
         } catch (err) {
-          console.warn("Wake listener start failed:", err);
-          setTimeout(startWakeListener, 800);
+          setStatus((err.message || "无法连接语音识别") + " — 请确认已运行 npm run start:asr", "error");
+          setTimeout(startIdleListening, 3000);
         }
       }
 
@@ -309,12 +302,8 @@
           micGranted = true;
           permissionOverlay.classList.add("hidden");
           setVoiceMode("waiting", "说「小画」或「开始画画」唤醒，说「开始」进入录音");
-          if (SpeechRecognition) {
-            setStatus("麦克风已就绪 — 说「小画」或「开始画画」唤醒", "result");
-            startWakeListener();
-          } else {
-            setStatus("浏览器不支持唤醒监听，请说「开始」将尝试直接进入录音（需 Chrome/Edge）", "error");
-          }
+          setStatus("麦克风已就绪 — 正在启动语音监听…", "partial");
+          startIdleListening();
         } catch (err) {
           const msg = err.name === "NotAllowedError"
             ? "麦克风权限被拒绝，请在浏览器设置中允许访问。"
@@ -372,7 +361,8 @@
         const source = audioContext.createMediaStreamSource(mediaStream);
         processor = audioContext.createScriptProcessor(4096, 1, 1);
         processor.onaudioprocess = (e) => {
-          if (!isRecording || !proxyReady || asrWs?.readyState !== WebSocket.OPEN) return;
+          if (!proxyReady || asrWs?.readyState !== WebSocket.OPEN) return;
+          if (appMode !== "idle" && !isRecording) return;
           const channel = e.inputBuffer.getChannelData(0);
           const resampled = resampleTo16k(channel, audioContext.sampleRate);
           asrWs.send(floatTo16BitPCM(resampled));
@@ -793,8 +783,9 @@
 
       function resumeIdleListening() {
         isAwake = true;
-        setVoiceMode("waiting", "说「开始」进入录音，说完后说「结束」");
-        startWakeListener();
+        stopMic();
+        asrWs = null;
+        setTimeout(startIdleListening, 400);
       }
 
       function connectAsrProxy() {
@@ -803,17 +794,26 @@
             resolve();
             return;
           }
+          if (asrWs) {
+            asrWs.onclose = null;
+            asrWs.onmessage = null;
+            try { asrWs.close(); } catch (_) { /* ignore */ }
+            asrWs = null;
+          }
           asrWs = new WebSocket(ASR_WS_URL);
           asrWs.onopen = () => resolve();
           asrWs.onerror = () => reject(new Error("无法连接语音识别代理"));
           asrWs.onclose = () => {
             proxyReady = false;
-            if (isRecording) {
+            if (!micGranted) return;
+            if (appMode === "drawing" && isRecording) {
               isRecording = false;
               stopMic();
               setVoiceMode("waiting", "说「开始」进入录音");
               setStatus("语音识别连接已断开", "error");
               resumeIdleListening();
+            } else if (appMode === "idle") {
+              setTimeout(startIdleListening, 1500);
             }
           };
           asrWs.onmessage = (event) => {
@@ -826,7 +826,28 @@
 
             if (msg.type === "ready") {
               proxyReady = true;
-              setStatus("正在聆听 — 说出绘图指令，说「结束」停止", "listening");
+              if (appMode === "idle") {
+                setStatus("持续聆听 — 说「小画」或「开始画画」唤醒", "listening");
+              } else {
+                setStatus("正在聆听 — 说出绘图指令，说「结束」停止", "listening");
+              }
+              return;
+            }
+
+            if (appMode === "idle") {
+              if (msg.type === "partial" || msg.type === "final") {
+                handleIdleAsrText(msg.text || "", msg.type === "final");
+              } else if (msg.type === "finished") {
+                proxyReady = false;
+                stopMic();
+                asrWs = null;
+                startIdleListening();
+              } else if (msg.type === "error") {
+                proxyReady = false;
+                stopMic();
+                setStatus(msg.message || "语音识别出错", "error");
+                setTimeout(startIdleListening, 2000);
+              }
               return;
             }
 
@@ -853,7 +874,9 @@
             if (msg.type === "finished") {
               proxyReady = false;
               isRecording = false;
+              appMode = "idle";
               stopMic();
+              asrWs = null;
               setVoiceMode("waiting", "说「开始」进入录音");
               handleRecognizedText(transcript);
               return;
@@ -862,10 +885,12 @@
             if (msg.type === "error") {
               proxyReady = false;
               isRecording = false;
+              appMode = "idle";
               stopMic();
+              asrWs = null;
               setVoiceMode("waiting", "说「开始」进入录音");
               setStatus(msg.message || "语音识别出错", "error");
-              resumeIdleListening();
+              setTimeout(startIdleListening, 2000);
             }
           };
         });
@@ -873,48 +898,40 @@
 
       async function startRecording() {
         if (isRecording) return;
-
         if (!micGranted) {
           setStatus("请先点击授权麦克风。", "error");
           return;
         }
-
-        stopWakeListener();
-        transcript = "";
-        pendingStart = true;
-        isRecording = true;
-        setVoiceMode("recording", "录音中 — 描述要画的内容，说「结束」停止");
-        setStatus("正在连接语音识别…", "partial");
-
+        if (appMode === "idle" && proxyReady) {
+          enterDrawingMode();
+          return;
+        }
+        enterDrawingMode();
         try {
           await connectAsrProxy();
           asrWs.send(JSON.stringify({ type: "start" }));
-          await startMic();
-          pendingStart = false;
+          if (!mediaStream) await startMic();
         } catch (err) {
-          pendingStart = false;
           isRecording = false;
+          appMode = "idle";
           stopMic();
-          setVoiceMode("waiting", "说「开始」进入录音");
-          const msg = err.name === "NotAllowedError"
-            ? "麦克风权限被拒绝，请在浏览器设置中允许访问麦克风。"
-            : (err.message || "无法启动语音识别");
-          setStatus(msg + "（请先运行 npm run start:asr）", "error");
-          resumeIdleListening();
+          setStatus((err.message || "无法启动语音识别") + " — 请先运行 npm run start:asr", "error");
+          startIdleListening();
         }
       }
 
       function stopRecording() {
-        if (!isRecording) return;
+        if (!isRecording || appMode !== "drawing") return;
         isRecording = false;
         proxyReady = false;
         setVoiceMode("waiting", "说「开始」进入录音");
-        stopMic();
         setStatus("正在完成识别…", "partial");
 
         if (asrWs?.readyState === WebSocket.OPEN) {
           asrWs.send(JSON.stringify({ type: "stop" }));
         } else {
+          appMode = "idle";
+          stopMic();
           handleRecognizedText(transcript);
         }
       }
