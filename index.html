@@ -476,7 +476,7 @@
       const CW = canvas.width;
       const CH = canvas.height;
 
-      const DRAW_INTENT = /画|绘|绘制|描|画个|画一个|画一条|画一面|帮我画|给我画|需要.{0,4}(?:圆|方|矩|三角|线|星|箭|椭圆|多边形|形)/;
+      const DRAW_INTENT = /画|绘|绘制|描|画个|画一个|画一条|画一面|帮我画|给我画|需要.{0,4}(?:圆|圈|方|矩|三角|线|星|箭|椭圆|多边形|形)/;
       const COLOR_MAP = {
         红: "red", 红色: "red", 蓝: "blue", 蓝色: "blue",
         绿: "green", 绿色: "green", 黄: "yellow", 黄色: "yellow",
@@ -485,12 +485,12 @@
       };
 
       const SHAPE_DEFS = [
-        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圆圈|圆形)(?!柱|锥|台)/ },
+        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圈(?!锥|柱|台)|圆圈|圆形)(?!柱|锥|台)/ },
         { type: "ellipse", pattern: /椭圆/ },
         { type: "rectangle", pattern: /(?:矩形|长方形|方形|方块|正方形)/ },
-        { type: "triangle", pattern: /三角形/ },
-        { type: "line", pattern: /(?:直线|线段|线(?!条箭头))/ },
-        { type: "star", pattern: /(?:星形|五角星|星星|星)/ },
+        { type: "triangle", pattern: /(?:三角形|三角(?!形|锥|体))/ },
+        { type: "line", pattern: /(?:直线|线段|横线|竖线|线(?!条箭头))/ },
+        { type: "star", pattern: /(?:星形|五角星|星星|星(?!期|座))/ },
         { type: "arrow", pattern: /箭头/ },
         { type: "arc", pattern: /(?:半圆|弧线|弧形)/ },
         { type: "polygon", pattern: /(?:五边形|六边形|七边形|八边形|多边形)/ },
@@ -498,6 +498,42 @@
 
       function normalizeText(text) {
         return text.trim().replace(/[。，！？、.\s]+$/g, "");
+      }
+
+      const TRAD_TO_SIMP = {
+        畫: "画", 繪: "绘", 圓: "圆", 園: "圆", 紅: "红", 藍: "蓝", 綠: "绿",
+        黃: "黄", 橢: "椭", 長: "长", 線: "线", 個: "个", 橫: "横", 豎: "竖",
+        顆: "颗", 們: "们",
+      };
+
+      const ASR_TYPO_FIXES = [
+        ["化圆", "画圆"], ["化一个圆", "画一个圆"], ["话圆", "画圆"], ["画元", "画圆"],
+        ["画园", "画圆"], ["圆型", "圆形"], ["方型", "方形"], ["矩型", "矩形"],
+        ["三角型", "三角形"], ["星型", "星形"],
+      ];
+
+      function toSimplified(text) {
+        return text.replace(/./g, (c) => TRAD_TO_SIMP[c] || c);
+      }
+
+      function fixAsrTypos(text) {
+        let t = text;
+        for (const [wrong, right] of ASR_TYPO_FIXES) {
+          t = t.split(wrong).join(right);
+        }
+        return t;
+      }
+
+      function applyShapeSynonyms(text) {
+        return text
+          .replace(/画个圈/g, "画个圆")
+          .replace(/画一圈/g, "画一个圆")
+          .replace(/方块/g, "方形")
+          .replace(/正方(?!形)/g, "正方形");
+      }
+
+      function normalizeInputText(text) {
+        return applyShapeSynonyms(fixAsrTypos(toSimplified(normalizeText(text))));
       }
 
       function parseColor(text) {
@@ -630,6 +666,28 @@
         return found;
       }
 
+      function hasShapeMention(text) {
+        return SHAPE_DEFS.some((d) => d.pattern.test(text));
+      }
+
+      function getParseFailureMessage(text) {
+        const normalized = normalizeInputText(text);
+        const hasDrawIntent = DRAW_INTENT.test(normalized) || /我想画|我要画|帮我画|给我画/.test(normalized);
+
+        if (hasDrawIntent && !hasShapeMention(normalized)) {
+          if (/大|小|左|右|上|下|中间|居中|红|蓝|绿|黄|黑|白|紫|橙/.test(normalized)) {
+            return "请说明要画什么图形，例如：画一个红色的大圆";
+          }
+          return "未识别到图形类型，请说明画什么，例如：画圆、画矩形、画三角形";
+        }
+
+        if (hasDrawIntent && hasShapeMention(normalized)) {
+          return "未能完全理解该指令，请补充位置或大小，例如：在左边画一个大一点的圆";
+        }
+
+        return "未识别到可绘制的图形指令";
+      }
+
       function parseRelativePosition(text, baseY) {
         if (/在上|上面|上方|顶部/.test(text)) return { x: CW / 2, y: baseY - 90 };
         if (/在下|下面|下方|底部/.test(text)) return { x: CW / 2, y: baseY + 90 };
@@ -668,7 +726,7 @@
       }
 
       function parseCommandRules(text) {
-        const normalized = normalizeText(text);
+        const normalized = normalizeInputText(text);
         if (!normalized) return null;
 
         const preset = parsePresetComposite(normalized);
@@ -688,7 +746,7 @@
 
       function needsLLMFallback(text, ruleResult) {
         if (!ruleResult) return true;
-        const normalized = normalizeText(text);
+        const normalized = normalizeInputText(text);
         if (/房子|小车|树|太阳|笑脸|复合|场景/.test(normalized)) return true;
         if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return true;
         return false;
@@ -708,11 +766,12 @@
       }
 
       async function parseCommand(text) {
-        const ruleResult = parseCommandRules(text);
-        if (!needsLLMFallback(text, ruleResult)) return ruleResult;
+        const input = normalizeInputText(text);
+        const ruleResult = parseCommandRules(input);
+        if (!needsLLMFallback(input, ruleResult)) return ruleResult;
         try {
-          setStatus(normalizeText(text) + "（AI 解析中…）", "partial");
-          return await parseCommandWithLLM(text);
+          setStatus(input + "（AI 解析中…）", "partial");
+          return await parseCommandWithLLM(input);
         } catch (err) {
           console.warn("LLM fallback failed:", err);
           return ruleResult;
@@ -851,6 +910,8 @@
         }
       }
 
+      const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
+
       function executeCommands(result) {
         if (!result?.shapes?.length) return;
         for (const shape of result.shapes) executeShape(shape);
@@ -868,7 +929,7 @@
           if (containsEndCommand(text)) {
             setStatus("已结束 — 说「开始」继续绘图", "result");
           } else {
-            setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容", "result");
+            setStatus("（未识别到绘图内容）— 说「开始」后描述要画的内容 — " + RETRY_HINT, "result");
           }
           resumeIdleListening();
           return;
@@ -880,10 +941,10 @@
             executeCommands(result);
             setStatus(drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形", "result");
           } else {
-            setStatus(drawingText + " — 未识别到可绘制的图形指令", "result");
+            setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "result");
           }
         } catch (err) {
-          setStatus(drawingText + " — 解析失败：" + err.message, "error");
+          setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "error");
         }
         resumeIdleListening();
       }
