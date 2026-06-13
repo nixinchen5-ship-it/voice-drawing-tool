@@ -1,5 +1,5 @@
 ﻿# Voice Drawing Tool
-# AI 语音绘图工具
+ # AI 语音绘图工具
 
 用**中文纯语音**描述要画的内容，系统在 800×500 Canvas 上自动绘制图形。
 
@@ -14,14 +14,13 @@
 
 ## 快速开始
 
- 1. 安装依赖
+### 1. 安装依赖
 
 ```bash
 npm install
 
 2. 配置 API Key
 复制 .env.example 为 .env，填入阿里云 DashScope API Key：
-
 DASHSCOPE_API_KEY=sk-your-key-here
 ASR_PROXY_PORT=8787
 
@@ -106,4 +105,7 @@ taskkill /PID <PID> /F
 需本地运行 server.js，依赖 DashScope 网络与 API 配额
 猪、猴等意象类描述暂不支持（会提示改用基础图形）
 除首次麦克风授权外为纯语音；Canvas 已禁用鼠标操作
+
+许可证
+课程 / 个人项目用途。
 
