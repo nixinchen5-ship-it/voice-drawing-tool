@@ -170,20 +170,24 @@
       let transcript = "";
       let wakeTranscript = "";
 
-      const sessionTiming = { asrEnd: 0, parseMs: 0, drawMs: 0, source: "" };
+      const sessionTiming = { asrEnd: 0, parseMs: 0, drawMs: 0, responseMs: 0, source: "" };
 
       function resetSessionTiming() {
         sessionTiming.asrEnd = 0;
         sessionTiming.parseMs = 0;
         sessionTiming.drawMs = 0;
+        sessionTiming.responseMs = 0;
         sessionTiming.source = "";
       }
 
       function formatTimingSuffix() {
-        if (!sessionTiming.asrEnd) return "";
-        const totalMs = Math.round(sessionTiming.parseMs + sessionTiming.drawMs);
-        const parts = [`解析 ${Math.round(sessionTiming.parseMs)}ms`, `绘制 ${Math.round(sessionTiming.drawMs)}ms`];
-        if (totalMs > 0) parts.push(`总计 ${totalMs}ms`);
+        if (!sessionTiming.parseMs && !sessionTiming.drawMs) return "";
+        const parts = [];
+        if (sessionTiming.responseMs > 0) {
+          parts.push("响应 " + Math.round(sessionTiming.responseMs) + "ms");
+        }
+        parts.push("解析 " + Math.round(sessionTiming.parseMs) + "ms");
+        parts.push("绘制 " + Math.round(sessionTiming.drawMs) + "ms");
         if (sessionTiming.source) parts.push(sessionTiming.source);
         return "（" + parts.join(" · ") + "）";
       }
@@ -763,11 +767,22 @@
         return { shapes };
       }
 
+      const LLM_COMPOSITE_PATTERN = /小车|树|太阳|笑脸|复合|场景|风景|交通/;
+
+      function hasHighRuleConfidence(text, ruleResult) {
+        if (!ruleResult?.shapes?.length) return false;
+        const normalized = normalizeInputText(text);
+        if (LLM_COMPOSITE_PATTERN.test(normalized)) return false;
+        if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return false;
+        return hasShapeMention(normalized) || !!parsePresetComposite(normalized);
+      }
+
       function needsLLMFallback(text, ruleResult) {
         if (!ruleResult) return true;
+        if (hasHighRuleConfidence(text, ruleResult)) return false;
         const normalized = normalizeInputText(text);
-        if (/房子|小车|树|太阳|笑脸|复合|场景/.test(normalized)) return true;
-        if (/在上|在下|左边.*右边|组合/.test(normalized) && ruleResult.shapes.length < 2) return true;
+        if (LLM_COMPOSITE_PATTERN.test(normalized)) return true;
+        if (/在上|在下|左边.*右边|组合/.test(normalized)) return true;
         return false;
       }
 
