@@ -256,6 +256,9 @@
       if (normalized.includes("画线")) {
         return { action: "line", color: "black", x1: 100, y1: 100, x2: 500, y2: 300 };
       }
+      if (normalized.includes("画三角形")) {
+        return { action: "triangle", color: "black", side: 100 };
+      }
       return null;
     }
 
@@ -289,6 +292,21 @@
       ctx.stroke();
     }
 
+    /** 在画布中央绘制等边三角形 */
+    function drawTriangle(command) {
+      const cx = canvas.width / 2;
+      const cy = canvas.height / 2;
+      const h = command.side * Math.sqrt(3) / 2;
+      ctx.beginPath();
+      ctx.moveTo(cx, cy - (2 * h) / 3);
+      ctx.lineTo(cx - command.side / 2, cy + h / 3);
+      ctx.lineTo(cx + command.side / 2, cy + h / 3);
+      ctx.closePath();
+      ctx.strokeStyle = command.color;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+
     function executeCommand(command) {
       if (command.action === "circle") {
         drawCircle(command);
@@ -296,6 +314,8 @@
         drawRectangle(command);
       } else if (command.action === "line") {
         drawLine(command);
+      } else if (command.action === "triangle") {
+        drawTriangle(command);
       }
     }
 
