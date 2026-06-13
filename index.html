@@ -476,7 +476,7 @@
       const CW = canvas.width;
       const CH = canvas.height;
 
-      const DRAW_INTENT = /画|绘|绘制|描|画个|画一个|画一条|画一面|帮我画|给我画|需要.{0,4}(?:圆|方|矩|三角|线|星|箭|椭圆|多边形|形)/;
+      const DRAW_INTENT = /画|绘|绘制|描|画个|画一个|画一条|画一面|帮我画|给我画|需要.{0,4}(?:圆|圈|方|矩|三角|线|星|箭|椭圆|多边形|形)/;
       const COLOR_MAP = {
         红: "red", 红色: "red", 蓝: "blue", 蓝色: "blue",
         绿: "green", 绿色: "green", 黄: "yellow", 黄色: "yellow",
@@ -485,12 +485,12 @@
       };
 
       const SHAPE_DEFS = [
-        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圆圈|圆形)(?!柱|锥|台)/ },
+        { type: "circle", pattern: /(?:圆(?!柱|锥|台|环)|圈(?!锥|柱|台)|圆圈|圆形)(?!柱|锥|台)/ },
         { type: "ellipse", pattern: /椭圆/ },
         { type: "rectangle", pattern: /(?:矩形|长方形|方形|方块|正方形)/ },
-        { type: "triangle", pattern: /三角形/ },
-        { type: "line", pattern: /(?:直线|线段|线(?!条箭头))/ },
-        { type: "star", pattern: /(?:星形|五角星|星星|星)/ },
+        { type: "triangle", pattern: /(?:三角形|三角(?!形|锥|体))/ },
+        { type: "line", pattern: /(?:直线|线段|横线|竖线|线(?!条箭头))/ },
+        { type: "star", pattern: /(?:星形|五角星|星星|星(?!期|座))/ },
         { type: "arrow", pattern: /箭头/ },
         { type: "arc", pattern: /(?:半圆|弧线|弧形)/ },
         { type: "polygon", pattern: /(?:五边形|六边形|七边形|八边形|多边形)/ },
@@ -524,8 +524,16 @@
         return t;
       }
 
+      function applyShapeSynonyms(text) {
+        return text
+          .replace(/画个圈/g, "画个圆")
+          .replace(/画一圈/g, "画一个圆")
+          .replace(/方块/g, "方形")
+          .replace(/正方(?!形)/g, "正方形");
+      }
+
       function normalizeInputText(text) {
-        return fixAsrTypos(toSimplified(normalizeText(text)));
+        return applyShapeSynonyms(fixAsrTypos(toSimplified(normalizeText(text))));
       }
 
       function parseColor(text) {
