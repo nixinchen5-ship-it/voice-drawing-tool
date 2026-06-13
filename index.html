@@ -172,27 +172,81 @@
       if (state) statusBar.classList.add(state);
     }
 
-    /** 修正常见语音识别错字 */
+    /** 繁体转简体（常用字，覆盖绘图指令及常见识别输出） */
+    function toSimplified(text) {
+      const charMap = {
+        "畫": "画", "圓": "圆", "園": "园", "舉": "举", "藍": "蓝", "籃": "篮",
+        "黃": "黄", "綠": "绿", "徹": "彻", "銷": "销", "紅": "红", "現": "现",
+        "幹": "干", "麼": "么", "剛": "刚", "來": "来", "們": "们", "這": "这",
+        "時": "时", "個": "个", "說": "说", "話": "话", "聽": "听", "見": "见",
+        "開": "开", "關": "关", "機": "机", "設": "设", "計": "计", "復": "复",
+        "變": "变", "動": "动", "還": "还", "會": "会", "對": "对", "國": "国",
+        "學": "学", "無": "无", "電": "电", "腦": "脑", "為": "为", "與": "与",
+        "從": "从", "長": "长", "發": "发", "過": "过", "進": "进", "問": "问",
+        "題": "题", "應": "应", "該": "该", "將": "将", "樣": "样", "點": "点",
+        "線": "线", "識": "识", "別": "别", "錄": "录", "聲": "声", "語": "语",
+        "詞": "词", "圖": "图", "顯": "显", "預": "预", "覽": "览", "請": "请",
+        "讓": "让", "給": "给", "網": "网", "絡": "络", "頁": "页", "標": "标",
+        "準": "准", "確": "确", "載": "载", "續": "续", "區": "区", "處": "处",
+        "離": "离", "難": "难", "較": "较", "運": "运", "達": "达", "連": "连",
+        "選": "选", "邊": "边", "廣": "广", "義": "义", "務": "务", "員": "员",
+        "團": "团", "範": "范", "圍": "围", "檔": "档", "興": "兴", "歡": "欢",
+        "課": "课", "驗": "验", "緣": "缘", "實": "实", "際": "际", "種": "种",
+        "遠": "远", "適": "适", "頻": "频", "戶": "户", "裡": "里", "後": "后",
+        "裏": "里", "雖": "虽", "擊": "击",
+      };
+      return text.replace(/[\u4e00-\u9fff]/g, (ch) => charMap[ch] || ch);
+    }
+
+    /** 修正常见语音识别错字（同音误识别，先于繁简转换执行） */
     function correctTypos(text) {
       if (!text) return "";
 
       const replacements = [
-        ["化園", "画圆"],
-        ["畫園", "画圆"],
+        ["三教形", "三角形"],
+        ["三角型", "三角形"],
         ["畫圓", "画圆"],
+        ["画圓", "画圆"],
+        ["化園", "画圆"],
+        ["化园", "画圆"],
+        ["畫園", "画圆"],
+        ["画园", "画圆"],
+        ["話園", "画圆"],
+        ["话园", "画圆"],
         ["花园", "画圆"],
+        ["花園", "画圆"],
+        ["巨型", "矩形"],
+        ["舉行", "矩形"],
+        ["举行", "矩形"],
+        ["矩型", "矩形"],
+        ["藍色", "蓝色"],
+        ["籃色", "蓝色"],
+        ["黃色", "黄色"],
+        ["徹消", "撤销"],
+        ["撤消", "撤销"],
+        ["撤銷", "撤销"],
       ];
 
       let result = text;
       for (const [wrong, correct] of replacements) {
         result = result.split(wrong).join(correct);
       }
+
+      // 单独的「綠/绿」→「绿色」，不误改「綠色/绿色」
+      result = result.replace(/(?<![一-龥])綠(?![色])/g, "绿色");
+      result = result.replace(/(?<![一-龥])绿(?![色])/g, "绿色");
+
       return result;
+    }
+
+    /** 统一规范化识别文本：错字纠正 + 繁转简 */
+    function normalizeSpeechText(text) {
+      return toSimplified(correctTypos(text));
     }
 
     /** 解析语音识别文本为绘图指令 */
     function parseCommand(text) {
-      const normalized = text.trim().replace(/[。，！？、.\s]+$/g, "");
+      const normalized = normalizeSpeechText(text).trim().replace(/[。，！？、.\s]+$/g, "");
       if (normalized.includes("画圆")) {
         return { action: "circle", color: "black", radius: 50 };
       }
@@ -217,9 +271,9 @@
     }
 
     function handleRecognizedText(text) {
-      const corrected = correctTypos(text).trim();
-      setStatus(corrected || "（未识别到内容）", "result");
-      const command = parseCommand(corrected);
+      const display = normalizeSpeechText(text).trim();
+      setStatus(display || "（未识别到内容）", "result");
+      const command = parseCommand(text);
       if (command) executeCommand(command);
     }
 
