@@ -33,6 +33,9 @@
     .voice-hints .mode-badge.waiting {
       background: #e6f4ff; color: #0958d9; border-color: #91caff;
     }
+    .voice-hints .mode-badge.sketch {
+      background: #f9f0ff; color: #531dab; border-color: #d3adf7;
+    }
     .permission-overlay {
       position: fixed; inset: 0; z-index: 100;
       background: rgba(0, 0, 0, 0.45);
@@ -151,7 +154,8 @@
       const statusText = document.getElementById("statusText");
 
       const HELP_TEXT = "指令：①「小画」唤醒；②画画时「开始」→绘图指令→「结束」；"
-        + "③「撤销」撤销上一步；④「返回」或「返回上一步」恢复；⑤「清空画布」；⑥「保存」。";
+        + "③「撤销」撤销上一步；④「返回」或「返回上一步」恢复；⑤「清空画布」；⑥「保存」。"
+        + " 意象构图（猪/树/太阳等）会生成草图，说「生成」可上色（PR #14）。";
 
       const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
 
@@ -168,6 +172,8 @@
       let isAwake = false;
       let listenState = "wake";
       let appMode = "idle";
+      let canvasMode = "vector";
+      let sketchLayout = null;
       let mediaStream = null;
       let audioContext = null;
       let processor = null;
@@ -245,6 +251,8 @@
       function clearCanvas() {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
+        canvasMode = "vector";
+        sketchLayout = null;
         pushHistory();
       }
 
@@ -297,6 +305,9 @@
         } else if (mode === "waiting") {
           modeBadge.textContent = isAwake ? "已唤醒" : "待唤醒";
           modeBadge.classList.add("waiting");
+        } else if (mode === "sketch") {
+          modeBadge.textContent = "草图";
+          modeBadge.classList.add("sketch");
         } else {
           modeBadge.textContent = "就绪";
         }
@@ -886,10 +897,21 @@
       function isImagerySketchCommand(text) {
         const normalized = normalizeInputText(text);
         if (!IMAGERY_PATTERN.test(normalized)) return false;
+        if (parseImageryLayout(normalized).elements.length === 0) return false;
         const hasIntent =
           DRAW_INTENT.test(normalized) ||
           /我想画|我要画|帮我画|给我画/.test(normalized);
         return hasIntent || detectImageryInPart(normalized) !== null;
+      }
+
+      function validateSketchLayout(text, layout) {
+        if (!layout?.elements?.length) {
+          return {
+            ok: false,
+            msg: "没识别到可画的意象，请说清楚，例如：左边画一只猪，旁边画一棵树 — " + RETRY_HINT,
+          };
+        }
+        return { ok: true };
       }
 
       const UNSUPPORTED_IMAGERY = /猪|猴子|猴|小狗|小猫|动物|人形|人物|兔|鸟|鱼|龙|虎/;
@@ -1441,23 +1463,50 @@
         setStatus(drawingText + "（解析中…）", "partial");
         try {
           const parseStart = performance.now();
-          const result = await parseCommand(drawingText);
-          const parseEnd = performance.now();
-          sessionTiming.parseMs = parseEnd - parseStart;
-          const validation = validateBeforeDraw(drawingText, result);
-          if (validation.ok) {
-            const drawStart = performance.now();
-            executeCommands(result);
-            sessionTiming.drawMs = performance.now() - drawStart;
-            if (sessionTiming.asrEnd) {
-              sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
+
+          if (isImagerySketchCommand(drawingText)) {
+            const layout = parseImageryLayout(drawingText);
+            sessionTiming.parseMs = performance.now() - parseStart;
+            sessionTiming.source = "草图";
+            const validation = validateSketchLayout(drawingText, layout);
+            if (validation.ok) {
+              const drawStart = performance.now();
+              executeSketchLayout(layout);
+              sketchLayout = layout;
+              canvasMode = "sketch";
+              sessionTiming.drawMs = performance.now() - drawStart;
+              if (sessionTiming.asrEnd) {
+                sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
+              }
+              setVoiceMode("sketch", "草图模式 — 说「生成」开始上色");
+              setStatus(
+                drawingText + " ✓ 草图已更新（" + layout.elements.length + " 个意象）— 说「生成」开始上色 "
+                  + formatTimingSuffix(),
+                "result"
+              );
+            } else {
+              setStatus(validation.msg, "result");
             }
-            setStatus(
-              drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
-              "result"
-            );
           } else {
-            setStatus(validation.msg, "result");
+            const result = await parseCommand(drawingText);
+            const parseEnd = performance.now();
+            sessionTiming.parseMs = parseEnd - parseStart;
+            const validation = validateBeforeDraw(drawingText, result);
+            if (validation.ok) {
+              const drawStart = performance.now();
+              executeCommands(result);
+              canvasMode = "vector";
+              sessionTiming.drawMs = performance.now() - drawStart;
+              if (sessionTiming.asrEnd) {
+                sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
+              }
+              setStatus(
+                drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
+                "result"
+              );
+            } else {
+              setStatus(validation.msg, "result");
+            }
           }
         } catch (err) {
           setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "error");
