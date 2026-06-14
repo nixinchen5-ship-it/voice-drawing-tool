@@ -985,6 +985,7 @@
             y: pos.y,
             color: colorInfo.color,
             colorHint: colorInfo.colorHint,
+            parts: resolvePartsForElement(match.label, match.glyph),
             scale: /大一点|较大|大/.test(part) ? 1.25 : /小一点|较小|小/.test(part) ? 0.8 : 1,
           };
           elements.push(element);
@@ -1004,6 +1005,7 @@
               y: pos.y,
               color: colorInfo.color,
               colorHint: colorInfo.colorHint,
+              parts: resolvePartsForElement(whole.label, whole.glyph),
               scale: 1,
             });
           }
@@ -1014,6 +1016,135 @@
           elements,
           prompt: buildSketchPrompt(elements),
         };
+      }
+
+      const VALID_PART_TYPES = new Set([
+        "body", "head", "ear", "leg", "tail", "wing", "fin", "trunk", "crown",
+        "roof", "wall", "sun", "cloud", "flower", "wheel", "cabin", "fuselage",
+        "beak", "arm", "serpent", "ray",
+      ]);
+
+      const GLYPH_DEFAULT_PARTS = {
+        pig: [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+          { type: "ear", style: "pointy", count: 2 },
+          { type: "leg", count: 4 },
+          { type: "tail", style: "short" },
+        ],
+        tree: [{ type: "crown", shape: "triangle" }, { type: "trunk" }],
+        sun: [{ type: "sun", rays: 8 }],
+        cloud: [{ type: "cloud" }],
+        flower: [{ type: "flower" }],
+        car: [{ type: "body", shape: "rect" }, { type: "cabin" }, { type: "wheel", count: 2 }],
+        dog: [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+          { type: "ear", style: "floppy", count: 2 },
+          { type: "leg", count: 4 },
+          { type: "tail", style: "long" },
+        ],
+        cat: [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+          { type: "ear", style: "pointy", count: 2 },
+          { type: "leg", count: 4 },
+          { type: "tail", style: "long" },
+        ],
+        rabbit: [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+          { type: "ear", style: "long", count: 2 },
+          { type: "leg", count: 4 },
+        ],
+        bird: [
+          { type: "body", shape: "ellipse" },
+          { type: "wing", count: 2 },
+          { type: "beak" },
+          { type: "leg", count: 2 },
+        ],
+        fish: [
+          { type: "body", shape: "ellipse" },
+          { type: "tail", style: "fork" },
+          { type: "fin" },
+        ],
+        monkey: [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+          { type: "ear", style: "round", count: 2 },
+          { type: "arm", count: 2 },
+          { type: "leg", count: 2 },
+          { type: "tail", style: "long" },
+        ],
+        house: [{ type: "roof", shape: "triangle" }, { type: "wall", shape: "rect" }],
+      };
+
+      function inferPartsFromLabel(label) {
+        const l = label || "";
+        if (/树|松|柳|林/.test(l)) return GLYPH_DEFAULT_PARTS.tree;
+        if (/太阳/.test(l)) return GLYPH_DEFAULT_PARTS.sun;
+        if (/云/.test(l)) return GLYPH_DEFAULT_PARTS.cloud;
+        if (/花/.test(l)) return GLYPH_DEFAULT_PARTS.flower;
+        if (/车|汽车/.test(l)) return GLYPH_DEFAULT_PARTS.car;
+        if (/房|屋/.test(l)) return GLYPH_DEFAULT_PARTS.house;
+        if (/鱼/.test(l)) return GLYPH_DEFAULT_PARTS.fish;
+        if (/鸟|鸡|鹰|雀/.test(l)) return GLYPH_DEFAULT_PARTS.bird;
+        if (/猪/.test(l)) return GLYPH_DEFAULT_PARTS.pig;
+        if (/狗/.test(l)) return GLYPH_DEFAULT_PARTS.dog;
+        if (/猫/.test(l)) return GLYPH_DEFAULT_PARTS.cat;
+        if (/兔/.test(l)) return GLYPH_DEFAULT_PARTS.rabbit;
+        if (/猴/.test(l)) return GLYPH_DEFAULT_PARTS.monkey;
+        if (/狐|狼|狸/.test(l)) {
+          return [
+            { type: "body", shape: "ellipse" },
+            { type: "head", shape: "circle" },
+            { type: "ear", style: "pointy", count: 2 },
+            { type: "leg", count: 4 },
+            { type: "tail", style: "bushy" },
+          ];
+        }
+        if (/虎|狮|豹|熊|马|牛|羊|象|鹿|兽/.test(l)) {
+          return [
+            { type: "body", shape: "ellipse" },
+            { type: "head", shape: "circle" },
+            { type: "ear", style: "round", count: 2 },
+            { type: "leg", count: 4 },
+            { type: "tail", style: "long" },
+          ];
+        }
+        if (/飞机|飞行|舰/.test(l)) {
+          return [{ type: "fuselage", shape: "ellipse" }, { type: "wing", style: "swept", count: 2 }];
+        }
+        if (/龙/.test(l)) {
+          return [{ type: "serpent" }, { type: "head", shape: "circle" }, { type: "wing", count: 2 }];
+        }
+        if (/人|女孩|男孩|小孩/.test(l)) {
+          return [
+            { type: "head", shape: "circle" },
+            { type: "body", shape: "rect" },
+            { type: "arm", count: 2 },
+            { type: "leg", count: 2 },
+          ];
+        }
+        return [
+          { type: "body", shape: "ellipse" },
+          { type: "head", shape: "circle" },
+        ];
+      }
+
+      function resolvePartsForElement(label, glyph) {
+        if (glyph && GLYPH_DEFAULT_PARTS[glyph]) return GLYPH_DEFAULT_PARTS[glyph].map((p) => ({ ...p }));
+        return inferPartsFromLabel(label).map((p) => ({ ...p }));
+      }
+
+      function normalizeParts(rawParts, label, glyph) {
+        if (!Array.isArray(rawParts) || !rawParts.length) {
+          return resolvePartsForElement(label, glyph);
+        }
+        const parts = rawParts
+          .filter((p) => p && VALID_PART_TYPES.has(p.type))
+          .map((p) => ({ ...p }));
+        return parts.length ? parts : resolvePartsForElement(label, glyph);
       }
 
       const KNOWN_SKETCH_GLYPHS = new Set([
@@ -1051,14 +1182,16 @@
         const pos = resolveElementCoords(anchor === "auto" ? SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length].anchor : anchor, index);
         const colorText = raw.colorHint || raw.color || "";
         const colorInfo = colorText ? parseSketchColor(String(colorText)) : parseSketchColor("");
+        const glyph = glyphForLabel(raw.label, raw.glyph);
         return {
           label: String(raw.label).trim(),
-          glyph: glyphForLabel(raw.label, raw.glyph),
+          glyph,
           anchor: pos.anchor,
           x: typeof raw.x === "number" ? Math.min(CW - 40, Math.max(40, raw.x)) : pos.x,
           y: typeof raw.y === "number" ? Math.min(CH - 40, Math.max(40, raw.y)) : pos.y,
           color: colorInfo.color,
           colorHint: colorInfo.colorHint,
+          parts: normalizeParts(raw.parts, raw.label, glyph),
           scale: raw.scale || 1,
         };
       }
@@ -1445,6 +1578,265 @@
         ctx.stroke();
       }
 
+      function drawPartBody(cx, cy, s, shape) {
+        ctx.beginPath();
+        if (shape === "rect") {
+          ctx.strokeRect(cx - 42 * s, cy - 18 * s, 84 * s, 36 * s);
+        } else if (shape === "circle") {
+          ctx.arc(cx, cy, 28 * s, 0, Math.PI * 2);
+          sketchStroke();
+        } else {
+          ctx.ellipse(cx, cy + 4 * s, 40 * s, 26 * s, 0, 0, Math.PI * 2);
+          sketchStroke();
+        }
+      }
+
+      function drawPartHead(cx, cy, s) {
+        ctx.beginPath();
+        ctx.arc(cx + 30 * s, cy - 16 * s, 14 * s, 0, Math.PI * 2);
+        sketchStroke();
+      }
+
+      function drawPartEars(cx, cy, s, style, count) {
+        const n = count || 2;
+        const styles = style === "long"
+          ? [{ dx: -6, dy: -42, h: 28 }, { dx: 8, dy: -42, h: 28 }]
+          : style === "floppy"
+            ? [{ dx: -12, dy: -8, h: 14 }, { dx: 12, dy: -8, h: 14 }]
+            : [{ dx: -10, dy: -24 }, { dx: 10, dy: -24 }];
+        for (let i = 0; i < Math.min(n, styles.length); i++) {
+          const ear = styles[i];
+          const hx = cx + 30 * s + (ear.dx || 0) * s;
+          const hy = cy - 16 * s + (ear.dy || 0) * s;
+          ctx.beginPath();
+          if (style === "long") {
+            ctx.ellipse(hx, hy, 5 * s, (ear.h || 20) * s, 0, 0, Math.PI * 2);
+          } else if (style === "floppy") {
+            ctx.ellipse(hx, hy + 6 * s, 8 * s, 12 * s, 0.4, 0, Math.PI * 2);
+          } else {
+            ctx.moveTo(hx, hy);
+            ctx.lineTo(hx - 6 * s, hy - 14 * s);
+            ctx.lineTo(hx + 6 * s, hy - 10 * s);
+            ctx.closePath();
+          }
+          sketchStroke();
+        }
+      }
+
+      function drawPartLegs(cx, cy, s, count) {
+        const n = count || 4;
+        const offsets = n === 2
+          ? [-8, 8]
+          : [-22, -8, 8, 22];
+        for (let i = 0; i < Math.min(n, offsets.length); i++) {
+          ctx.beginPath();
+          ctx.moveTo(cx + offsets[i] * s, cy + 22 * s);
+          ctx.lineTo(cx + offsets[i] * s, cy + 44 * s);
+          sketchStroke();
+        }
+      }
+
+      function drawPartTail(cx, cy, s, style) {
+        ctx.beginPath();
+        if (style === "bushy") {
+          for (let i = -2; i <= 2; i++) {
+            ctx.moveTo(cx - 34 * s, cy + 8 * s);
+            ctx.quadraticCurveTo(cx - 52 * s + i * 6 * s, cy - 10 * s, cx - 48 * s + i * 8 * s, cy + 20 * s);
+          }
+        } else if (style === "fork") {
+          ctx.moveTo(cx - 36 * s, cy);
+          ctx.lineTo(cx - 56 * s, cy - 12 * s);
+          ctx.moveTo(cx - 36 * s, cy);
+          ctx.lineTo(cx - 56 * s, cy + 12 * s);
+        } else if (style === "long") {
+          ctx.moveTo(cx - 32 * s, cy + 6 * s);
+          ctx.quadraticCurveTo(cx - 58 * s, cy + 20 * s, cx - 50 * s, cy - 8 * s);
+        } else {
+          ctx.moveTo(cx - 30 * s, cy + 4 * s);
+          ctx.lineTo(cx - 42 * s, cy + 10 * s);
+        }
+        sketchStroke();
+      }
+
+      function drawPartWings(cx, cy, s, style, count) {
+        const swept = style === "swept";
+        ctx.beginPath();
+        if (swept) {
+          ctx.moveTo(cx - 20 * s, cy);
+          ctx.lineTo(cx - 70 * s, cy - 8 * s);
+          ctx.moveTo(cx + 20 * s, cy);
+          ctx.lineTo(cx + 70 * s, cy - 8 * s);
+        } else {
+          ctx.moveTo(cx - 10 * s, cy - 4 * s);
+          ctx.quadraticCurveTo(cx - 40 * s, cy - 28 * s, cx - 8 * s, cy + 8 * s);
+          ctx.moveTo(cx + 10 * s, cy - 4 * s);
+          ctx.quadraticCurveTo(cx + 40 * s, cy - 28 * s, cx + 8 * s, cy + 8 * s);
+        }
+        sketchStroke();
+      }
+
+      function drawPartFin(cx, cy, s) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 10 * s, cy - 8 * s);
+        ctx.lineTo(cx - 24 * s, cy);
+        ctx.lineTo(cx - 10 * s, cy + 8 * s);
+        sketchStroke();
+      }
+
+      function drawPartBeak(cx, cy, s) {
+        ctx.beginPath();
+        ctx.moveTo(cx + 38 * s, cy - 14 * s);
+        ctx.lineTo(cx + 52 * s, cy - 10 * s);
+        ctx.lineTo(cx + 38 * s, cy - 6 * s);
+        sketchStroke();
+      }
+
+      function drawPartArms(cx, cy, s, count) {
+        for (const dx of [-18, 18].slice(0, count || 2)) {
+          ctx.beginPath();
+          ctx.moveTo(cx + dx * s, cy - 4 * s);
+          ctx.lineTo(cx + (dx + (dx > 0 ? 12 : -12)) * s, cy + 16 * s);
+          sketchStroke();
+        }
+      }
+
+      function drawPartCrown(cx, cy, s) {
+        const h = 48 * s;
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - h);
+        ctx.lineTo(cx - 34 * s, cy + 6 * s);
+        ctx.lineTo(cx + 34 * s, cy + 6 * s);
+        ctx.closePath();
+        sketchStroke();
+      }
+
+      function drawPartTrunk(cx, cy, s) {
+        ctx.strokeRect(cx - 8 * s, cy + 6 * s, 16 * s, 38 * s);
+      }
+
+      function drawPartRoof(cx, cy, s) {
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 38 * s);
+        ctx.lineTo(cx - 36 * s, cy + 2 * s);
+        ctx.lineTo(cx + 36 * s, cy + 2 * s);
+        ctx.closePath();
+        sketchStroke();
+      }
+
+      function drawPartWall(cx, cy, s) {
+        ctx.strokeRect(cx - 30 * s, cy + 2 * s, 60 * s, 42 * s);
+      }
+
+      function drawPartSun(cx, cy, s, rays) {
+        const r = 26 * s;
+        const n = rays || 8;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        sketchStroke();
+        for (let i = 0; i < n; i++) {
+          const angle = (Math.PI * 2 * i) / n;
+          ctx.beginPath();
+          ctx.moveTo(cx + Math.cos(angle) * (r + 4 * s), cy + Math.sin(angle) * (r + 4 * s));
+          ctx.lineTo(cx + Math.cos(angle) * (r + 16 * s), cy + Math.sin(angle) * (r + 16 * s));
+          sketchStroke();
+        }
+      }
+
+      function drawPartCloud(cx, cy, s) {
+        ctx.beginPath();
+        ctx.arc(cx - 18 * s, cy, 12 * s, 0, Math.PI * 2);
+        ctx.arc(cx, cy - 8 * s, 16 * s, 0, Math.PI * 2);
+        ctx.arc(cx + 20 * s, cy, 13 * s, 0, Math.PI * 2);
+        sketchStroke();
+      }
+
+      function drawPartFlower(cx, cy, s) {
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI * 2 * i) / 6;
+          ctx.beginPath();
+          ctx.arc(cx + Math.cos(angle) * 12 * s, cy + Math.sin(angle) * 12 * s, 7 * s, 0, Math.PI * 2);
+          sketchStroke();
+        }
+        ctx.beginPath();
+        ctx.moveTo(cx, cy + 8 * s);
+        ctx.lineTo(cx, cy + 34 * s);
+        sketchStroke();
+      }
+
+      function drawPartWheels(cx, cy, s, count) {
+        for (const dx of [-28, 28].slice(0, count || 2)) {
+          ctx.beginPath();
+          ctx.arc(cx + dx * s, cy + 22 * s, 11 * s, 0, Math.PI * 2);
+          sketchStroke();
+        }
+      }
+
+      function drawPartCabin(cx, cy, s) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 18 * s, cy - 10 * s);
+        ctx.lineTo(cx - 8 * s, cy - 24 * s);
+        ctx.lineTo(cx + 20 * s, cy - 24 * s);
+        ctx.lineTo(cx + 28 * s, cy - 10 * s);
+        sketchStroke();
+      }
+
+      function drawPartFuselage(cx, cy, s) {
+        ctx.beginPath();
+        ctx.ellipse(cx, cy, 50 * s, 14 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+      }
+
+      function drawPartSerpent(cx, cy, s) {
+        ctx.beginPath();
+        ctx.moveTo(cx - 50 * s, cy + 10 * s);
+        ctx.quadraticCurveTo(cx - 20 * s, cy - 30 * s, cx + 10 * s, cy);
+        ctx.quadraticCurveTo(cx + 40 * s, cy + 30 * s, cx + 55 * s, cy - 5 * s);
+        sketchStroke();
+      }
+
+      function drawSinglePart(part, cx, cy, s) {
+        switch (part.type) {
+          case "body": drawPartBody(cx, cy, s, part.shape); break;
+          case "head": drawPartHead(cx, cy, s); break;
+          case "ear": drawPartEars(cx, cy, s, part.style, part.count); break;
+          case "leg": drawPartLegs(cx, cy, s, part.count); break;
+          case "tail": drawPartTail(cx, cy, s, part.style); break;
+          case "wing": drawPartWings(cx, cy, s, part.style, part.count); break;
+          case "fin": drawPartFin(cx, cy, s); break;
+          case "beak": drawPartBeak(cx, cy, s); break;
+          case "arm": drawPartArms(cx, cy, s, part.count); break;
+          case "crown": drawPartCrown(cx, cy, s); break;
+          case "trunk": drawPartTrunk(cx, cy, s); break;
+          case "roof": drawPartRoof(cx, cy, s); break;
+          case "wall": drawPartWall(cx, cy, s); break;
+          case "sun": drawPartSun(cx, cy, s, part.rays); break;
+          case "cloud": drawPartCloud(cx, cy, s); break;
+          case "flower": drawPartFlower(cx, cy, s); break;
+          case "wheel": drawPartWheels(cx, cy, s, part.count); break;
+          case "cabin": drawPartCabin(cx, cy, s); break;
+          case "fuselage": drawPartFuselage(cx, cy, s); break;
+          case "serpent": drawPartSerpent(cx, cy, s); break;
+          default: break;
+        }
+      }
+
+      function drawSketchFromParts(x, y, scale, parts, label, strokeColor) {
+        const s = scale || 1;
+        applySketchStyle(strokeColor);
+        for (const part of parts || []) {
+          drawSinglePart(part, x, y, s);
+        }
+        resetSketchStyle();
+      }
+
+      function drawSketchElement(el) {
+        if (el.parts?.length) {
+          drawSketchFromParts(el.x, el.y, el.scale, el.parts, el.label, el.color);
+          return;
+        }
+        drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label, el.color);
+      }
+
       function drawSketchPig(x, y, scale) {
         const s = scale || 1;
         ctx.beginPath();
@@ -1686,7 +2078,7 @@
       function executeSketchLayout(layout) {
         if (!layout?.elements?.length) return;
         for (const el of layout.elements) {
-          drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label, el.color);
+          drawSketchElement(el);
         }
         pushHistory();
       }
