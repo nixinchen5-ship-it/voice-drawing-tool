@@ -625,6 +625,18 @@
         return "black";
       }
 
+      const COLOR_HINT_ORDER = ["红色", "蓝色", "绿色", "黄色", "黑色", "白色", "紫色", "橙色", "红", "蓝", "绿", "黄", "黑", "白", "紫", "橙"];
+
+      function parseSketchColor(text) {
+        for (const key of COLOR_HINT_ORDER) {
+          if (text.includes(key)) {
+            const colorHint = key.length === 1 ? key + "色" : key;
+            return { color: COLOR_MAP[key], colorHint };
+          }
+        }
+        return { color: "#9ca3af", colorHint: "" };
+      }
+
       function parseSize(text, defaults) {
         let radius = null;
         const radiusMatch = text.match(/(?:半径|r)\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*(?:像素|px)?(?:的)?(?:圆|半径)/);
@@ -929,16 +941,27 @@
           .filter(Boolean);
       }
 
+      function formatAnchorLabel(anchor) {
+        return ANCHOR_LABELS[anchor] || "中间";
+      }
+
+      function formatSketchElementSummary(el) {
+        const bits = [];
+        if (el.colorHint) bits.push(el.colorHint);
+        bits.push(formatAnchorLabel(el.anchor));
+        bits.push(el.label);
+        return bits.join("·");
+      }
+
       function buildSketchPrompt(elements) {
         if (!elements?.length) return "";
-        const parts = elements.map((el, i) => {
-          const pos =
-            el.x < CW / 3 ? "左边" :
-            el.x > (2 * CW) / 3 ? "右边" :
-            el.y < CH / 3 ? "上方" : "中间";
-          return pos + "有" + el.label;
+        const parts = elements.map((el) => {
+          let phrase = formatAnchorLabel(el.anchor) + "有";
+          if (el.colorHint) phrase += el.colorHint + "的";
+          phrase += el.label;
+          return phrase;
         });
-        return "根据线稿构图生成温暖可爱的插画：" + parts.join("，");
+        return "根据线稿构图生成温暖可爱的插画，保持物体位置与颜色：" + parts.join("，");
       }
 
       function parseImageryLayout(text) {
@@ -952,12 +975,15 @@
           const match = resolveImageryMatch(part);
           if (!match) continue;
           const pos = detectPositionAnchor(part, elements.length, prev);
+          const colorInfo = parseSketchColor(part);
           const element = {
             label: match.label,
             glyph: match.glyph,
             anchor: pos.anchor,
             x: pos.x,
             y: pos.y,
+            color: colorInfo.color,
+            colorHint: colorInfo.colorHint,
             scale: /大一点|较大|大/.test(part) ? 1.25 : /小一点|较小|小/.test(part) ? 0.8 : 1,
           };
           elements.push(element);
@@ -968,12 +994,15 @@
           const whole = resolveImageryMatch(normalized);
           if (whole) {
             const pos = detectPositionAnchor(normalized, 0, null);
+            const colorInfo = parseSketchColor(normalized);
             elements.push({
               label: whole.label,
               glyph: whole.glyph,
               anchor: pos.anchor,
               x: pos.x,
               y: pos.y,
+              color: colorInfo.color,
+              colorHint: colorInfo.colorHint,
               scale: 1,
             });
           }
@@ -1291,9 +1320,9 @@
         globalAlpha: 0.88,
       };
 
-      function applySketchStyle() {
+      function applySketchStyle(strokeColor) {
         ctx.save();
-        ctx.strokeStyle = SKETCH_STYLE.strokeStyle;
+        ctx.strokeStyle = strokeColor || SKETCH_STYLE.strokeStyle;
         ctx.fillStyle = "transparent";
         ctx.lineWidth = SKETCH_STYLE.lineWidth;
         ctx.globalAlpha = SKETCH_STYLE.globalAlpha;
@@ -1493,7 +1522,7 @@
         ctx.strokeRect(x - 34 * s, y + 4 * s, 68 * s, 46 * s);
       }
 
-      function drawSketchGeneric(x, y, scale, label) {
+      function drawSketchGeneric(x, y, scale, label, strokeColor) {
         const s = scale || 1;
         const w = 72 * s;
         const h = 52 * s;
@@ -1509,7 +1538,7 @@
         if (label) {
           ctx.save();
           ctx.globalAlpha = 1;
-          ctx.fillStyle = "#6b7280";
+          ctx.fillStyle = strokeColor || "#6b7280";
           ctx.font = Math.round(14 * s) + "px sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
@@ -1535,12 +1564,12 @@
         generic: drawSketchGeneric,
       };
 
-      function drawSketchGlyph(glyph, x, y, scale, label) {
+      function drawSketchGlyph(glyph, x, y, scale, label, strokeColor) {
         const drawer = SKETCH_GLYPH_DRAWERS[glyph];
         if (!drawer) return;
-        applySketchStyle();
+        applySketchStyle(strokeColor);
         if (glyph === "generic") {
-          drawer(x, y, scale || 1, label);
+          drawer(x, y, scale || 1, label, strokeColor);
         } else {
           drawer(x, y, scale || 1);
         }
@@ -1550,7 +1579,7 @@
       function executeSketchLayout(layout) {
         if (!layout?.elements?.length) return;
         for (const el of layout.elements) {
-          drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label);
+          drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label, el.color);
         }
         pushHistory();
       }
@@ -1606,9 +1635,10 @@
             if (sessionTiming.asrEnd) {
               sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
             }
-            setVoiceMode("sketch", "草图模式 — 说「生成」开始上色");
+            setVoiceMode("sketch", "草图模式 — 说「生成」按颜色与位置渲染");
+            const summary = layout.elements.map(formatSketchElementSummary).join("；");
             setStatus(
-              drawingText + " ✓ 草图已更新（" + layout.elements.length + " 个意象）— 说「生成」开始上色 "
+              drawingText + " ✓ 草图已更新：" + summary + " — 说「生成」开始上色 "
                 + formatTimingSuffix(),
               "result"
             );
