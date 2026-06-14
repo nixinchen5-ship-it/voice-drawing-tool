@@ -29,6 +29,20 @@ const LLM_SYSTEM_PROMPT = `你是语音绘图指令解析器。画布尺寸为 8
 - star 用 points(默认5) 和 radius；arrow 用 length 和 direction(right/left/up/down)；arc 用 radius；polygon 用 sides 和 radius
 - 复合场景如房子：三角形在上、矩形在下，分别给出坐标`;
 
+const SKETCH_LLM_SYSTEM_PROMPT = `你是语音草图构图解析器。画布尺寸为 800x500，原点在左上角，x 向右，y 向下。
+根据用户中文描述，输出 JSON 对象，格式：
+{"elements":[{"label":"猪","glyph":"pig|tree|sun|cloud|flower|car|dog|cat|rabbit|bird|fish|monkey|house|generic","anchor":"top-left|top-right|bottom-left|bottom-right|top-center|bottom-center|left|right|center|top|bottom","colorHint":"红色","scale":1}],"prompt":"根据线稿构图生成温暖可爱的插画..."}
+
+规则：
+- 只输出 JSON，不要 markdown 或其他文字
+- label 为意象中文名（开放词表，龙/飞机/女孩等均可）
+- glyph：已知意象优先用专用名（pig/tree/sun 等），未知一律 generic
+- anchor 必选，从枚举中选最贴合用户方位的值；支持：左上角、右上角、左下角、右下角、中间正上方、中间正下方、靠左、靠右、中间
+- colorHint：用户提到的颜色（红色/蓝色等），无则省略或空字符串
+- scale 默认 1，用户说大/小时可 1.25 或 0.8
+- 多个意象拆成多个 elements，保持相对位置关系
+- prompt 字段简述整幅构图与颜色，供后续生图模型使用`;
+
 if (!API_KEY) {
   console.error("错误：请在 .env 中设置 DASHSCOPE_API_KEY");
   process.exit(1);
@@ -92,6 +106,37 @@ async function parseDrawingWithLLM(text) {
   return parsed;
 }
 
+async function parseSketchLayoutWithLLM(text) {
+  const response = await fetch(DASHSCOPE_CHAT_URL, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + API_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: LLM_MODEL,
+      messages: [
+        { role: "system", content: SKETCH_LLM_SYSTEM_PROMPT },
+        { role: "user", content: text },
+      ],
+      temperature: 0.1,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error("LLM 请求失败：" + response.status + " " + errText);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || "";
+  const jsonMatch = content.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) throw new Error("LLM 未返回有效 JSON");
+  const parsed = JSON.parse(jsonMatch[0]);
+  if (!Array.isArray(parsed.elements)) throw new Error("LLM 返回格式无效");
+  return parsed;
+}
+
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
@@ -127,11 +172,31 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/api/parse-sketch-layout") {
+    try {
+      const body = await readRequestBody(req);
+      const { text } = JSON.parse(body || "{}");
+      if (!text || typeof text !== "string") {
+        res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "缺少 text 字段" }));
+        return;
+      }
+      const result = await parseSketchLayoutWithLLM(text);
+      res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(500, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end(
     "DashScope proxy running.\n" +
     "WebSocket ASR: ws://127.0.0.1:" + PORT + "/asr\n" +
-    "LLM parse: POST http://127.0.0.1:" + PORT + "/api/parse-drawing"
+    "LLM parse: POST http://127.0.0.1:" + PORT + "/api/parse-drawing\n" +
+    "Sketch layout: POST http://127.0.0.1:" + PORT + "/api/parse-sketch-layout"
   );
 });
 
@@ -315,5 +380,6 @@ wss.on("connection", (clientWs) => {
 httpServer.listen(PORT, "127.0.0.1", () => {
   console.log("DashScope proxy: ws://127.0.0.1:" + PORT + "/asr");
   console.log("LLM parse:    http://127.0.0.1:" + PORT + "/api/parse-drawing");
+  console.log("Sketch layout: http://127.0.0.1:" + PORT + "/api/parse-sketch-layout");
   console.log("ASR model: " + ASR_MODEL + " | LLM: " + LLM_MODEL);
 });
