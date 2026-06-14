@@ -31,17 +31,18 @@ const LLM_SYSTEM_PROMPT = `你是语音绘图指令解析器。画布尺寸为 8
 
 const SKETCH_LLM_SYSTEM_PROMPT = `你是语音草图构图解析器。画布尺寸为 800x500，原点在左上角，x 向右，y 向下。
 根据用户中文描述，输出 JSON 对象，格式：
-{"elements":[{"label":"猪","glyph":"pig|tree|sun|cloud|flower|car|dog|cat|rabbit|bird|fish|monkey|house|generic","anchor":"top-left|top-right|bottom-left|bottom-right|top-center|bottom-center|left|right|center|top|bottom","colorHint":"红色","scale":1}],"prompt":"根据线稿构图生成温暖可爱的插画..."}
+{"elements":[{"label":"狐狸","glyph":"generic","anchor":"left","colorHint":"橙色","scale":1,"parts":[{"type":"body","shape":"ellipse"},{"type":"head","shape":"circle"},{"type":"ear","style":"pointy","count":2},{"type":"tail","style":"bushy"},{"type":"leg","count":4}]}],"prompt":"根据线稿构图生成温暖可爱的插画..."}
 
 规则：
 - 只输出 JSON，不要 markdown 或其他文字
-- label 为意象中文名（开放词表，龙/飞机/女孩等均可）
-- glyph：已知意象优先用专用名（pig/tree/sun 等），未知一律 generic
-- anchor 必选，从枚举中选最贴合用户方位的值；支持：左上角、右上角、左下角、右下角、中间正上方、中间正下方、靠左、靠右、中间
-- colorHint：用户提到的颜色（红色/蓝色等），无则省略或空字符串
-- scale 默认 1，用户说大/小时可 1.25 或 0.8
-- 多个意象拆成多个 elements，保持相对位置关系
-- prompt 字段简述整幅构图与颜色，供后续生图模型使用`;
+- label 为意象中文名（开放词表）
+- parts 必选：用简笔零件组合表达意象特征，不必画完整细节。零件 type 可选：
+  body, head, ear, leg, tail, wing, fin, trunk, crown, roof, wall, sun, cloud, flower, wheel, cabin, fuselage, beak, arm, serpent, ray
+- 零件属性：shape(ellipse|circle|rect|triangle)、style(pointy|round|bushy|long|short|fork|swept)、count(数字)
+- 示例：狐狸→body+head+pointy ear+bushy tail+legs；树→crown(triangle)+trunk；飞机→fuselage+wing(swept)
+- anchor 必选；colorHint 可选；scale 默认 1
+- 多个意象拆成多个 elements
+- prompt 简述构图与颜色，供后续生图使用`;
 
 if (!API_KEY) {
   console.error("错误：请在 .env 中设置 DASHSCOPE_API_KEY");
