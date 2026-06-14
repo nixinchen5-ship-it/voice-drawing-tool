@@ -58,6 +58,8 @@ npm run dev
 ---
 
 ## 推荐演示流程（约 3 分钟）
+demo链接
+【AI语言绘图demo】 https://www.bilibili.com/video/BV1juJK6FE2j/?share_source=copy_web&vd_source=7d683cdfa1bb91253cfc34ffacc2cf13
 
 与 [docs/DESIGN.md](docs/DESIGN.md) 第 10 节一致：
 
