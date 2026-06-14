@@ -483,9 +483,13 @@
         return null;
       }
 
-      function clearCanvas() {
+      function clearCanvasSurface() {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
+      }
+
+      function clearCanvas() {
+        clearCanvasSurface();
         canvasMode = "sketch";
         sketchLayout = null;
         updatePromptPanels("—", "—");
@@ -2489,8 +2493,10 @@
         resetSketchStyle();
       }
 
-      function executeSketchLayout(layout) {
+      function redrawFromSketchLayout(layout) {
         if (!layout?.elements?.length) return;
+        clearCanvasSurface();
+        canvasMode = "sketch";
         for (const el of layout.elements) {
           drawSketchElement(el);
         }
@@ -2540,7 +2546,7 @@
           const validation = validateSketchLayout(drawingText, layout);
           if (validation.ok) {
             const drawStart = performance.now();
-            executeSketchLayout(layout);
+            redrawFromSketchLayout(layout);
             sketchLayout = layout;
             canvasMode = "sketch";
             sessionTiming.drawMs = performance.now() - drawStart;
