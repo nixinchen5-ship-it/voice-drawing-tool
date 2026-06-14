@@ -36,7 +36,7 @@ npm run dev
 
 分终端启动：`npm run start:asr` + `npx serve . -l 3000`
 
-需在 DashScope 控制台开通 **万相图像编辑** 授权。
+需在 DashScope 控制台开通**万相图像编辑**授权。
 
 ---
 
@@ -67,25 +67,6 @@ npm run dev
 
 ---
 
-## 项目结构
-
-```
-index.html          # HTML 壳（~90 行）
-css/styles.css      # 样式
-js/
-  main.js           # ES Module 入口
-  app.js            # UI、语音状态机、草图绘制、万相渲染
-  config.js         # 常量、风格预设、意象表
-  text-normalize.js # 文本规范化与颜色解析
-server.js           # DashScope 代理（ASR / 草图 LLM / 万相）
-scripts/            # 维护脚本（见 scripts/README.md）
-docs/DESIGN.md      # 设计说明与答辩脚本
-```
-
-前端已移除早期矢量绘图死代码；`server.js` 不再提供 `/api/parse-drawing`。
-
----
-
 ## 架构
 
 ```
@@ -112,10 +93,10 @@ server.js  → DashScope ASR / LLM / 万相
 
 ## 已知局限
 
-- 渲染 10–30 秒，最长等待 120 秒
+- 渲染 10–30 秒，最长约 120 秒
 - 风格靠 Prompt 引导，效果因模型而异
 - 未知意象草图为虚线框 + 文字
 - ASR 停顿可能插入句号（已适配拆分）
-- 无 TTS、无自动化测试
+- 无 TTS、无自动化测试；矢量绘图为遗留代码
 
 答辩脚本与完整说明见 [docs/DESIGN.md](docs/DESIGN.md)。

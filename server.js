@@ -25,6 +25,17 @@ const CORS_HEADERS = {
   "Access-Control-Allow-Headers": "Content-Type",
 };
 
+const LLM_SYSTEM_PROMPT = `你是语音绘图指令解析器。画布尺寸为 800x500，原点在左上角，x 向右，y 向下。
+根据用户的中文自然语言，输出 JSON 对象，格式：
+{"shapes":[{"type":"circle|ellipse|rectangle|triangle|line|star|arrow|arc|polygon","x":400,"y":250,"color":"black","radius":50,"width":100,"height":80,"size":100,"radiusX":60,"radiusY":40,"x1":100,"y1":100,"x2":500,"y2":300,"points":5,"sides":6,"length":120,"direction":"right"}]}
+
+规则：
+- 只输出 JSON，不要 markdown 或其他文字
+- type 必选；color 默认 black；位置未说明时合理布局，可多个图形
+- circle 用 radius；ellipse 用 radiusX/radiusY；rectangle 用 width/height；triangle 用 size；line 用 x1/y1/x2/y2
+- star 用 points(默认5) 和 radius；arrow 用 length 和 direction(right/left/up/down)；arc 用 radius；polygon 用 sides 和 radius
+- 复合场景如房子：三角形在上、矩形在下，分别给出坐标`;
+
 const SKETCH_LLM_SYSTEM_PROMPT = `你是语音草图构图解析器。画布尺寸为 800x500，原点在左上角，x 向右，y 向下。
 根据用户中文描述，输出 JSON 对象，格式：
 {"elements":[{"label":"狐狸","glyph":"generic","anchor":"left","colorHint":"橙色","scale":1,"parts":[{"type":"body","shape":"ellipse"},{"type":"head","shape":"circle"},{"type":"ear","style":"pointy","count":2},{"type":"tail","style":"bushy"},{"type":"leg","count":4}]}],"prompt":"根据线稿构图生成温暖可爱的插画..."}
@@ -72,6 +83,36 @@ function createFinishTaskMessage(taskId) {
   };
 }
 
+async function parseDrawingWithLLM(text) {
+  const response = await fetch(DASHSCOPE_CHAT_URL, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + API_KEY,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      model: LLM_MODEL,
+      messages: [
+        { role: "system", content: LLM_SYSTEM_PROMPT },
+        { role: "user", content: text },
+      ],
+      temperature: 0.1,
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error("LLM 请求失败：" + response.status + " " + errText);
+  }
+
+  const data = await response.json();
+  const content = data.choices?.[0]?.message?.content || "";
+  const jsonMatch = content.match(/\{[\s\S]*\}/);
+  if (!jsonMatch) throw new Error("LLM 未返回有效 JSON");
+  const parsed = JSON.parse(jsonMatch[0]);
+  if (!Array.isArray(parsed.shapes)) throw new Error("LLM 返回格式无效");
+  return parsed;
+}
 
 async function parseSketchLayoutWithLLM(text) {
   const response = await fetch(DASHSCOPE_CHAT_URL, {
@@ -239,6 +280,25 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/api/parse-drawing") {
+    try {
+      const body = await readRequestBody(req);
+      const { text } = JSON.parse(body || "{}");
+      if (!text || typeof text !== "string") {
+        res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "缺少 text 字段" }));
+        return;
+      }
+      const result = await parseDrawingWithLLM(text);
+      res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(500, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
   if (req.method === "POST" && req.url === "/api/parse-sketch-layout") {
     try {
       const body = await readRequestBody(req);
@@ -292,6 +352,7 @@ const httpServer = createServer(async (req, res) => {
   res.end(
     "DashScope proxy running.\n" +
     "WebSocket ASR: ws://127.0.0.1:" + PORT + "/asr\n" +
+    "LLM parse: POST http://127.0.0.1:" + PORT + "/api/parse-drawing\n" +
     "Sketch layout: POST http://127.0.0.1:" + PORT + "/api/parse-sketch-layout\n" +
     "Sketch render: POST http://127.0.0.1:" + PORT + "/api/render-sketch"
   );
@@ -476,6 +537,7 @@ wss.on("connection", (clientWs) => {
 
 httpServer.listen(PORT, "127.0.0.1", () => {
   console.log("DashScope proxy: ws://127.0.0.1:" + PORT + "/asr");
+  console.log("LLM parse:    http://127.0.0.1:" + PORT + "/api/parse-drawing");
   console.log("Sketch layout: http://127.0.0.1:" + PORT + "/api/parse-sketch-layout");
   console.log("Sketch render: http://127.0.0.1:" + PORT + "/api/render-sketch");
   console.log("ASR model: " + ASR_MODEL + " | LLM: " + LLM_MODEL + " | Wanx: " + WANX_MODEL);
