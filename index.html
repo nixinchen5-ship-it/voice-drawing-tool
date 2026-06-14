@@ -7,35 +7,230 @@
   <style>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      min-height: 100vh; display: flex; flex-direction: column;
-      align-items: center; justify-content: center; gap: 16px;
-      background: #f0f2f5;
+      min-height: 100vh;
+      background: linear-gradient(160deg, #f5f7fa 0%, #eef1f6 100%);
       font-family: system-ui, -apple-system, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
       color: #1a1a1a;
     }
-    h1 { font-size: 1.5rem; font-weight: 600; letter-spacing: 0.02em; }
-    .app { display: flex; flex-direction: column; align-items: center; gap: 12px; }
-    .voice-hints {
-      width: 800px; min-height: 48px; background: #fff;
-      border: 1px solid #d9d9d9; border-radius: 8px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-      display: flex; align-items: center; padding: 10px 14px; gap: 10px;
-      font-size: 0.875rem; color: #595959; line-height: 1.5;
+    .app-shell {
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      padding: 16px 20px 20px;
+      gap: 14px;
     }
-    .voice-hints .mode-badge {
-      flex-shrink: 0; padding: 2px 10px; border-radius: 999px;
-      font-size: 0.75rem; font-weight: 600; letter-spacing: 0.02em;
-      background: #f6ffed; color: #389e0d; border: 1px solid #b7eb8f;
+    .top-bar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
     }
-    .voice-hints .mode-badge.recording {
-      background: #fff1f0; color: #cf1322; border-color: #ffccc7;
+    .top-bar h1 {
+      font-size: 1.35rem;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #141414;
     }
-    .voice-hints .mode-badge.waiting {
-      background: #e6f4ff; color: #0958d9; border-color: #91caff;
+    .top-status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 8px;
+      padding: 6px 12px;
+      border-radius: 999px;
+      background: #fff;
+      border: 1px solid #e5e7eb;
+      font-size: 0.8125rem;
+      color: #595959;
+      box-shadow: 0 1px 2px rgba(0,0,0,.04);
     }
-    .voice-hints .mode-badge.sketch {
-      background: #f9f0ff; color: #531dab; border-color: #d3adf7;
+    .mode-badge {
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 0.75rem;
+      font-weight: 600;
+      background: #e6f4ff;
+      color: #0958d9;
+      border: 1px solid #91caff;
     }
+    .mode-badge.recording { background: #fff1f0; color: #cf1322; border-color: #ffccc7; }
+    .mode-badge.waiting { background: #e6f4ff; color: #0958d9; border-color: #91caff; }
+    .mode-badge.sketch { background: #f9f0ff; color: #531dab; border-color: #d3adf7; }
+    .mode-badge.render { background: #fff7e6; color: #d46b08; border-color: #ffd591; }
+    .workspace {
+      flex: 1;
+      display: flex;
+      gap: 16px;
+      min-height: 0;
+      align-items: stretch;
+    }
+    .sidebar {
+      width: 280px;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .panel {
+      background: #fff;
+      border: 1px solid #e8e8e8;
+      border-radius: 12px;
+      box-shadow: 0 2px 12px rgba(0,0,0,.05);
+      padding: 14px 16px;
+    }
+    .panel h2 {
+      font-size: 0.8125rem;
+      font-weight: 700;
+      color: #434343;
+      margin-bottom: 10px;
+      letter-spacing: 0.04em;
+    }
+    .cmd-list { list-style: none; display: flex; flex-direction: column; gap: 8px; }
+    .cmd-list li {
+      font-size: 0.8125rem;
+      line-height: 1.45;
+      color: #595959;
+      padding: 6px 8px;
+      border-radius: 8px;
+      background: #fafafa;
+    }
+    .cmd-list li strong { color: #1677ff; font-weight: 600; margin-right: 4px; }
+    .mode-switch { display: flex; gap: 8px; }
+    .mode-switch button {
+      flex: 1;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #d9d9d9;
+      background: #fafafa;
+      font-size: 0.8125rem;
+      font-family: inherit;
+      cursor: pointer;
+      transition: all .15s;
+      color: #595959;
+    }
+    .mode-switch button.active-sketch {
+      background: #f9f0ff;
+      border-color: #d3adf7;
+      color: #531dab;
+      font-weight: 600;
+    }
+    .mode-switch button.active-render {
+      background: #fff7e6;
+      border-color: #ffd591;
+      color: #d46b08;
+      font-weight: 600;
+    }
+    .mode-switch button:disabled { opacity: .5; cursor: not-allowed; }
+    .mode-desc {
+      margin-top: 10px;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #8c8c8c;
+    }
+    .stage {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .live-status {
+      min-height: 44px;
+      padding: 10px 14px;
+      background: #fff;
+      border: 1px solid #e8e8e8;
+      border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(0,0,0,.05);
+      font-size: 0.9rem;
+      line-height: 1.5;
+      color: #595959;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+    }
+    .status-indicator {
+      flex-shrink: 0;
+      width: 10px;
+      height: 10px;
+      margin-top: 6px;
+      border-radius: 50%;
+      background: #d9d9d9;
+    }
+    .live-status-text { flex: 1; word-break: break-word; }
+    .live-status.result { color: #1a1a1a; }
+    .live-status.result .status-indicator { background: #52c41a; }
+    .live-status.listening { background: #fff7f6; border-color: #ffccc7; }
+    .live-status.listening .status-indicator {
+      background: #ff4d4f;
+      animation: pulse 1.2s ease-in-out infinite;
+    }
+    .live-status.partial { background: #e6f4ff; border-color: #91caff; }
+    .live-status.partial .status-indicator { background: #1677ff; }
+    .live-status.error { color: #cf1322; background: #fff2f0; border-color: #ffccc7; }
+    .live-status.error .status-indicator { background: #ff4d4f; }
+    @keyframes pulse {
+      0%, 100% { transform: scale(1); opacity: 1; }
+      50% { transform: scale(1.5); opacity: 0.5; }
+    }
+    .canvas-wrapper {
+      flex: 1;
+      min-height: 280px;
+      width: 100%;
+      background: #fff;
+      border: 1px solid #d9d9d9;
+      border-radius: 12px;
+      box-shadow: inset 0 0 0 1px rgba(0,0,0,.02), 0 4px 16px rgba(0,0,0,.06);
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+    #drawingCanvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      max-height: calc(100vh - 340px);
+      aspect-ratio: 8 / 5;
+      object-fit: contain;
+      background: #fff;
+      pointer-events: none;
+      user-select: none;
+    }
+    .prompt-panel {
+      border-radius: 12px;
+      border: 1px solid #e8e8e8;
+      padding: 12px 14px;
+      background: #f9f0ff;
+    }
+    .prompt-panel.render-mode { background: #fff7e6; border-color: #ffd591; }
+    .prompt-panel h3 {
+      font-size: 0.75rem;
+      font-weight: 700;
+      color: #8c8c8c;
+      margin-bottom: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+    }
+    .prompt-panel p {
+      font-size: 0.9rem;
+      line-height: 1.55;
+      color: #262626;
+      min-height: 1.4em;
+      word-break: break-word;
+    }
+    .prompt-panel .prompt-block + .prompt-block { margin-top: 10px; }
+    .history-panel { max-height: 120px; overflow-y: auto; }
+    .history-list {
+      list-style: none;
+      font-size: 0.75rem;
+      line-height: 1.5;
+      color: #595959;
+    }
+    .history-list li {
+      padding: 4px 0;
+      border-bottom: 1px solid #f0f0f0;
+    }
+    .history-list li:last-child { border-bottom: none; }
     .permission-overlay {
       position: fixed; inset: 0; z-index: 100;
       background: rgba(0, 0, 0, 0.45);
@@ -63,42 +258,9 @@
       cursor: pointer; transition: background 0.15s;
     }
     .permission-card button:hover { background: #4096ff; }
-    .speech-panel { width: 800px; }
-    .status-bar {
-      min-height: 40px; padding: 10px 14px;
-      background: #fff; border: 1px solid #d9d9d9; border-radius: 8px;
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06);
-      font-size: 0.9375rem; line-height: 1.5; color: #595959;
-      display: flex; align-items: flex-start; gap: 10px;
-    }
-    .status-indicator {
-      flex-shrink: 0; width: 10px; height: 10px; margin-top: 6px;
-      border-radius: 50%; background: #d9d9d9;
-    }
-    .status-text { flex: 1; word-break: break-all; }
-    .status-bar.result { color: #1a1a1a; }
-    .status-bar.result .status-indicator { background: #52c41a; }
-    .status-bar.listening { color: #1a1a1a; background: #fff7f6; border-color: #ffccc7; }
-    .status-bar.listening .status-indicator {
-      background: #ff4d4f;
-      animation: pulse 1.2s ease-in-out infinite;
-    }
-    .status-bar.partial { color: #1a1a1a; background: #e6f4ff; border-color: #91caff; }
-    .status-bar.partial .status-indicator { background: #1677ff; }
-    .status-bar.error { color: #cf1322; background: #fff2f0; border-color: #ffccc7; }
-    .status-bar.error .status-indicator { background: #ff4d4f; animation: none; }
-    @keyframes pulse {
-      0%, 100% { transform: scale(1); opacity: 1; }
-      50% { transform: scale(1.5); opacity: 0.5; }
-    }
-    .canvas-wrapper {
-      width: 800px; height: 500px; background: #fff;
-      border: 1px solid #d9d9d9; border-radius: 8px;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08); overflow: hidden;
-    }
-    #drawingCanvas {
-      display: block; width: 800px; height: 500px; background: #fff;
-      pointer-events: none; user-select: none;
+    @media (max-width: 900px) {
+      .workspace { flex-direction: column; }
+      .sidebar { width: 100%; }
     }
   </style>
 </head>
@@ -119,20 +281,60 @@
       <button type="button" id="grantMicBtn">允许麦克风并开始</button>
     </div>
   </div>
-  <div class="app">
-    <h1>AI语音绘图工具</h1>
-    <div class="voice-hints" id="voiceHints" aria-label="语音提示">
-      <span class="mode-badge waiting" id="modeBadge">待唤醒</span>
-      <span id="voiceHintText">授权后说「小画」唤醒；草图：「开始」→ 意象与位置 →「结束」；完成后说「生成」</span>
-    </div>
-    <div class="speech-panel">
-      <div class="status-bar" id="statusBar" role="status" aria-live="polite">
-        <span class="status-indicator" id="statusIndicator" aria-hidden="true"></span>
-        <span class="status-text" id="statusText">请先运行 npm run start:asr 启动语音识别服务</span>
+  <div class="app-shell">
+    <header class="top-bar">
+      <h1>AI语音绘图工具</h1>
+      <div class="top-status-pill">
+        <span class="mode-badge waiting" id="modeBadge">待唤醒</span>
+        <span id="voiceHintText">授权后说「小画」唤醒</span>
       </div>
-    </div>
-    <div class="canvas-wrapper">
-      <canvas id="drawingCanvas" width="800" height="500"></canvas>
+    </header>
+    <div class="workspace">
+      <aside class="sidebar" aria-label="指令与模式">
+        <section class="panel">
+          <h2>工作模式</h2>
+          <div class="mode-switch">
+            <button type="button" id="modeSketchBtn" class="active-sketch">草图模式</button>
+            <button type="button" id="modeRenderBtn">渲染模式</button>
+          </div>
+          <p class="mode-desc" id="modeDesc">描述意象与位置，生成构图草图。说「草图模式」可切换至此。</p>
+        </section>
+        <section class="panel">
+          <h2>语音指令</h2>
+          <ul class="cmd-list">
+            <li><strong>① 小画</strong>唤醒系统</li>
+            <li><strong>② 开始 → 结束</strong>录制构图描述</li>
+            <li><strong>③ 生成</strong>将草图渲染为插画（渲染模式）</li>
+            <li><strong>④ 撤销</strong>撤销上一步</li>
+            <li><strong>⑤ 返回</strong>恢复上一步</li>
+            <li><strong>⑥ 清空画布</strong>清空内容</li>
+            <li><strong>⑦ 保存</strong>下载 PNG</li>
+          </ul>
+        </section>
+        <section class="panel history-panel">
+          <h2>识别记录</h2>
+          <ul class="history-list" id="historyList"></ul>
+        </section>
+      </aside>
+      <main class="stage">
+        <div class="live-status partial" id="statusBar" role="status" aria-live="polite">
+          <span class="status-indicator" id="statusIndicator" aria-hidden="true"></span>
+          <span class="live-status-text" id="statusText">请先运行 npm run start:asr 启动语音识别服务</span>
+        </div>
+        <div class="canvas-wrapper" id="canvasWrapper">
+          <canvas id="drawingCanvas" width="800" height="500"></canvas>
+        </div>
+        <section class="prompt-panel" id="promptPanel">
+          <div class="prompt-block">
+            <h3>用户描述</h3>
+            <p id="userTranscript">—</p>
+          </div>
+          <div class="prompt-block">
+            <h3>构图 Prompt（渲染用）</h3>
+            <p id="sketchPrompt">—</p>
+          </div>
+        </section>
+      </main>
     </div>
   </div>
 
@@ -152,6 +354,13 @@
       const voiceHintText = document.getElementById("voiceHintText");
       const statusBar = document.getElementById("statusBar");
       const statusText = document.getElementById("statusText");
+      const modeSketchBtn = document.getElementById("modeSketchBtn");
+      const modeRenderBtn = document.getElementById("modeRenderBtn");
+      const modeDesc = document.getElementById("modeDesc");
+      const promptPanel = document.getElementById("promptPanel");
+      const userTranscriptEl = document.getElementById("userTranscript");
+      const sketchPromptEl = document.getElementById("sketchPrompt");
+      const historyListEl = document.getElementById("historyList");
 
       const HELP_TEXT = "指令：①「小画」唤醒；②草图：「开始」→ 意象与位置 →「结束」；"
         + "③「生成」将草图渲染为插画；④「撤销」；⑤「返回」；⑥「清空画布」；⑦「保存」。"
@@ -163,6 +372,12 @@
       const START_PATTERN = /^开始$/;
       const END_PATTERN = /(?:^|[。，！？、.])结束[。，！？、.\s]*$|^结束[。，！？、.\s]*$/;
       const HELP_PATTERN = /帮助|使用说明|命令列表/;
+      const SKETCH_MODE_PATTERN = /草图模式|切换到草图|进入草图/;
+      const RENDER_MODE_PATTERN = /渲染模式|切换到渲染|进入渲染/;
+      const GENERATE_PATTERN = /生成|上色|成画/;
+
+      let appDrawMode = "sketch";
+      const MAX_UI_HISTORY = 8;
 
       let asrWs = null;
       let proxyReady = false;
@@ -253,6 +468,7 @@
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         canvasMode = "sketch";
         sketchLayout = null;
+        updatePromptPanels("—", "—");
         pushHistory();
       }
 
@@ -293,8 +509,61 @@
 
       function setStatus(text, state) {
         statusText.textContent = text;
-        statusBar.className = "status-bar";
+        statusBar.className = "live-status";
         if (state) statusBar.classList.add(state);
+      }
+
+      function updatePromptPanels(userText, promptText) {
+        if (userText !== undefined && userText !== null) {
+          userTranscriptEl.textContent = userText || "—";
+        }
+        if (promptText !== undefined && promptText !== null) {
+          sketchPromptEl.textContent = promptText || "—";
+        }
+      }
+
+      function addUiHistoryEntry(text, result) {
+        const li = document.createElement("li");
+        const time = new Date().toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+        li.textContent = time + "  " + text + " — " + result;
+        historyListEl.prepend(li);
+        while (historyListEl.children.length > MAX_UI_HISTORY) {
+          historyListEl.removeChild(historyListEl.lastChild);
+        }
+      }
+
+      function updateModeSwitchUI() {
+        modeSketchBtn.classList.toggle("active-sketch", appDrawMode === "sketch");
+        modeRenderBtn.classList.toggle("active-render", appDrawMode === "render");
+        promptPanel.classList.toggle("render-mode", appDrawMode === "render");
+        if (appDrawMode === "render") {
+          modeDesc.textContent = "草图完成后说「生成」，将按下方 Prompt 渲染为插画。";
+        } else {
+          modeDesc.textContent = "描述意象与位置，生成构图草图。说「草图模式」可切换至此。";
+        }
+      }
+
+      function setAppDrawMode(mode) {
+        if (mode !== "sketch" && mode !== "render") return;
+        appDrawMode = mode;
+        updateModeSwitchUI();
+        if (appDrawMode === "render" && !isRecording && listenState !== "drawing") {
+          modeBadge.className = "mode-badge render";
+          modeBadge.textContent = "渲染";
+          voiceHintText.textContent = "渲染模式 — 说「生成」将草图变为插画";
+        }
+      }
+
+      function triggerGenerate() {
+        if (!sketchLayout?.elements?.length) {
+          setStatus("请先完成草图构图（开始 → 描述 → 结束）再生成", "result");
+          return;
+        }
+        addUiHistoryEntry("生成", "待实现");
+        setStatus(
+          "渲染 API 开发中 — 构图 Prompt 已保存在下方，下一版将对接万相图生图",
+          "result"
+        );
       }
 
       function setVoiceMode(mode, hint) {
@@ -338,6 +607,9 @@
         const t = normalizeVoiceText(text);
         if (!t) return null;
         if (HELP_PATTERN.test(t)) return "help";
+        if (SKETCH_MODE_PATTERN.test(t)) return "sketch_mode";
+        if (RENDER_MODE_PATTERN.test(t)) return "render_mode";
+        if (GENERATE_PATTERN.test(t)) return "generate";
         if (WAKE_PATTERN.test(t)) return "wake";
         if (START_PATTERN.test(t)) return "start";
         return null;
@@ -398,6 +670,24 @@
         if (cmd === "start" && isFinal) {
           wakeTranscript = "";
           enterDrawingMode();
+          return;
+        }
+        if (cmd === "sketch_mode" && isFinal) {
+          wakeTranscript = "";
+          setAppDrawMode("sketch");
+          setStatus("已切换到草图模式", "result");
+          setVoiceMode("waiting", "草图模式 — 说「开始」录制构图描述");
+          return;
+        }
+        if (cmd === "render_mode" && isFinal) {
+          wakeTranscript = "";
+          setAppDrawMode("render");
+          setStatus("已切换到渲染模式 — 说「生成」将草图渲染为插画", "result");
+          return;
+        }
+        if (cmd === "generate" && isFinal) {
+          wakeTranscript = "";
+          triggerGenerate();
           return;
         }
         if (cmd === "help" && isFinal) {
@@ -2132,11 +2422,13 @@
             if (sessionTiming.asrEnd) {
               sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
             }
-            setVoiceMode("sketch", "草图模式 — 说「生成」按颜色与位置渲染");
+            setVoiceMode("sketch", "草图已更新 — 说「生成」或切换到渲染模式");
             const summary = layout.elements.map(formatSketchElementSummary).join("；");
+            const promptText = layout.prompt || buildSketchPrompt(layout.elements);
+            updatePromptPanels(drawingText, promptText);
+            addUiHistoryEntry(drawingText, "✓ " + summary);
             setStatus(
-              drawingText + " ✓ 草图已更新：" + summary + " — 说「生成」开始上色 "
-                + formatTimingSuffix(),
+              "✓ 草图已更新：" + summary + formatTimingSuffix(),
               "result"
             );
           } else {
@@ -2306,6 +2598,20 @@
       }
 
       grantMicBtn.addEventListener("click", grantMicrophone);
+
+      modeSketchBtn.addEventListener("click", () => {
+        setAppDrawMode("sketch");
+        setStatus("已切换到草图模式", "result");
+        if (!isRecording && listenState !== "drawing") {
+          setVoiceMode("waiting", "草图模式 — 说「开始」录制构图描述");
+        }
+      });
+      modeRenderBtn.addEventListener("click", () => {
+        setAppDrawMode("render");
+        setStatus("已切换到渲染模式 — 点击或说「生成」开始渲染", "result");
+      });
+
+      updateModeSwitchUI();
 
       document.addEventListener("keydown", (e) => {
         if (e.key === " " || e.key === "Enter") e.preventDefault();
