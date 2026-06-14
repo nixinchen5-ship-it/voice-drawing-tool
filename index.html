@@ -1332,6 +1332,7 @@
             .replace(IMAGERY_POSITION_WORDS, "")
             .replace(IMAGERY_COLOR_WORDS, "")
             .replace(/大一点|小一点|较大|较小/g, "")
+            .replace(/[。，！？、.．]+$/g, "")
             .trim();
           if (noun.length >= 1 && noun.length <= 10) return noun;
         }
@@ -1341,6 +1342,7 @@
           .replace(IMAGERY_POSITION_WORDS, "")
           .replace(IMAGERY_COLOR_WORDS, "")
           .replace(/大一点|小一点|较大|较小/g, "")
+          .replace(/[。，！？、.．]+$/g, "")
           .trim();
         if (t.length >= 1 && t.length <= 10) return t;
         return null;
@@ -1356,9 +1358,26 @@
 
       function splitImageryParts(text) {
         return text
-          .split(/(?:，|,|；|;|然后|接着|再画|再|并且|以及|和)/)
+          .split(/(?:[。．.!?！？]+|[，,；;]+|然后|接着|再画|再|并且|以及|和)/)
           .map((p) => p.trim())
           .filter(Boolean);
+      }
+
+      function isMeaningfulImageryPart(part) {
+        const t = part.trim();
+        if (!t) return false;
+        return !!(resolveImageryMatch(t) || /画|绘|绘制/.test(t));
+      }
+
+      function countDrawClauses(text) {
+        const matches = text.match(/画|绘|绘制/g);
+        return matches ? matches.length : 0;
+      }
+
+      function isDuplicateTrailingPart(part, prevElement) {
+        if (!prevElement || /画|绘|绘制/.test(part)) return false;
+        const match = resolveImageryMatch(part);
+        return !!match && match.label === prevElement.label;
       }
 
       function formatAnchorLabel(anchor) {
@@ -1394,6 +1413,7 @@
           const part = parts[i];
           const match = resolveImageryMatch(part);
           if (!match) continue;
+          if (isDuplicateTrailingPart(part, prev)) continue;
           const pos = detectPositionAnchor(part, elements.length, prev);
           const colorInfo = parseSketchColor(part);
           const element = {
@@ -1625,8 +1645,16 @@
 
       function needsSketchLLMFallback(text, layout) {
         if (!layout?.elements?.length) return true;
-        const parts = splitImageryParts(normalizeInputText(text));
-        if (parts.length >= 2 && layout.elements.length < parts.length) return true;
+        const normalized = normalizeInputText(text);
+        const parts = splitImageryParts(normalized);
+        const meaningfulParts = parts.filter(isMeaningfulImageryPart);
+        if (meaningfulParts.length >= 2 && layout.elements.length < meaningfulParts.length) {
+          return true;
+        }
+        const drawClauseCount = countDrawClauses(normalized);
+        if (drawClauseCount >= 2 && layout.elements.length < drawClauseCount) {
+          return true;
+        }
         return false;
       }
 
