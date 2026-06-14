@@ -769,6 +769,129 @@
         return "未识别到可绘制的图形指令";
       }
 
+      const IMAGERY_LABELS = [
+        { label: "猪", glyph: "pig", pattern: /猪/ },
+        { label: "猴子", glyph: "monkey", pattern: /猴子|猴(?!子)/ },
+        { label: "树", glyph: "tree", pattern: /树|大树/ },
+        { label: "太阳", glyph: "sun", pattern: /太阳/ },
+        { label: "云", glyph: "cloud", pattern: /云/ },
+        { label: "花", glyph: "flower", pattern: /花/ },
+        { label: "车", glyph: "car", pattern: /车|汽车|小车/ },
+        { label: "小狗", glyph: "dog", pattern: /小狗|狗/ },
+        { label: "小猫", glyph: "cat", pattern: /小猫|猫/ },
+        { label: "兔", glyph: "rabbit", pattern: /兔/ },
+        { label: "鸟", glyph: "bird", pattern: /鸟/ },
+        { label: "鱼", glyph: "fish", pattern: /鱼/ },
+        { label: "房子", glyph: "house", pattern: /房子|小屋|房屋/ },
+      ];
+
+      const IMAGERY_PATTERN = /猪|猴子|猴|树|太阳|云|花|车|汽车|小狗|小猫|狗|猫|兔|鸟|鱼|房子|小屋|房屋/;
+
+      const SKETCH_LAYOUT_SLOTS = [
+        { x: 200, y: 300 },
+        { x: 400, y: 280 },
+        { x: 600, y: 300 },
+        { x: 400, y: 120 },
+        { x: 300, y: 380 },
+      ];
+
+      function detectImageryInPart(part) {
+        for (const item of IMAGERY_LABELS) {
+          if (item.pattern.test(part)) return item;
+        }
+        return null;
+      }
+
+      function resolveImageryPosition(part, index, prevElement) {
+        if (/左上/.test(part)) return { x: 140, y: 120 };
+        if (/右上/.test(part)) return { x: 660, y: 120 };
+        if (/左下/.test(part)) return { x: 140, y: 400 };
+        if (/右下/.test(part)) return { x: 660, y: 400 };
+        if (/左边|左侧|靠左/.test(part)) return { x: 180, y: 300 };
+        if (/右边|右侧|靠右/.test(part)) return { x: 620, y: 300 };
+        if (/上边|上方|上面|顶部|天空/.test(part)) return { x: 400, y: 110 };
+        if (/下边|下方|下面|底部/.test(part)) return { x: 400, y: 400 };
+        if (/中间|居中|中央|中心/.test(part)) return { x: 400, y: 280 };
+        if (/旁边|挨着|邻近|附近|边上/.test(part) && prevElement) {
+          return {
+            x: Math.min(CW - 100, Math.max(100, prevElement.x + 200)),
+            y: prevElement.y,
+          };
+        }
+        return SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length];
+      }
+
+      function splitImageryParts(text) {
+        return text
+          .split(/(?:，|,|；|;|然后|接着|再画|再|并且|以及|和)/)
+          .map((p) => p.trim())
+          .filter(Boolean);
+      }
+
+      function buildSketchPrompt(elements) {
+        if (!elements?.length) return "";
+        const parts = elements.map((el, i) => {
+          const pos =
+            el.x < CW / 3 ? "左边" :
+            el.x > (2 * CW) / 3 ? "右边" :
+            el.y < CH / 3 ? "上方" : "中间";
+          return pos + "有" + el.label;
+        });
+        return "根据线稿构图生成温暖可爱的插画：" + parts.join("，");
+      }
+
+      function parseImageryLayout(text) {
+        const normalized = normalizeInputText(text);
+        const parts = splitImageryParts(normalized);
+        const elements = [];
+        let prev = null;
+
+        for (let i = 0; i < parts.length; i++) {
+          const part = parts[i];
+          const match = detectImageryInPart(part);
+          if (!match) continue;
+          const pos = resolveImageryPosition(part, elements.length, prev);
+          const element = {
+            label: match.label,
+            glyph: match.glyph,
+            x: pos.x,
+            y: pos.y,
+            scale: /大一点|较大|大/.test(part) ? 1.25 : /小一点|较小|小/.test(part) ? 0.8 : 1,
+          };
+          elements.push(element);
+          prev = element;
+        }
+
+        if (elements.length === 0) {
+          const whole = detectImageryInPart(normalized);
+          if (whole) {
+            const pos = resolveImageryPosition(normalized, 0, null);
+            elements.push({
+              label: whole.label,
+              glyph: whole.glyph,
+              x: pos.x,
+              y: pos.y,
+              scale: 1,
+            });
+          }
+        }
+
+        return {
+          mode: "sketch",
+          elements,
+          prompt: buildSketchPrompt(elements),
+        };
+      }
+
+      function isImagerySketchCommand(text) {
+        const normalized = normalizeInputText(text);
+        if (!IMAGERY_PATTERN.test(normalized)) return false;
+        const hasIntent =
+          DRAW_INTENT.test(normalized) ||
+          /我想画|我要画|帮我画|给我画/.test(normalized);
+        return hasIntent || detectImageryInPart(normalized) !== null;
+      }
+
       const UNSUPPORTED_IMAGERY = /猪|猴子|猴|小狗|小猫|动物|人形|人物|兔|鸟|鱼|龙|虎/;
 
       function validateBeforeDraw(text, result) {
