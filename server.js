@@ -9,8 +9,15 @@ const API_KEY = process.env.DASHSCOPE_API_KEY;
 const PORT = Number(process.env.ASR_PROXY_PORT || 8787);
 const DASHSCOPE_WS_URL = "wss://dashscope.aliyuncs.com/api-ws/v1/inference";
 const DASHSCOPE_CHAT_URL = "https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions";
+const WANX_IMAGE_URL = "https://dashscope.aliyuncs.com/api/v1/services/aigc/image2image/image-synthesis";
+const WANX_TASK_BASE_URL = "https://dashscope.aliyuncs.com/api/v1/tasks/";
 const ASR_MODEL = "paraformer-realtime-v2";
 const LLM_MODEL = process.env.DASHSCOPE_LLM_MODEL || "qwen-turbo";
+const WANX_MODEL = process.env.DASHSCOPE_WANX_MODEL || "wanx2.1-imageedit";
+const RENDER_POLL_INTERVAL_MS = Number(process.env.RENDER_POLL_INTERVAL_MS || 2000);
+const RENDER_POLL_MAX_ATTEMPTS = Number(process.env.RENDER_POLL_MAX_ATTEMPTS || 60);
+const WANX_MIN_PX = 512;
+const WANX_MAX_PX = 4096;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -138,6 +145,125 @@ async function parseSketchLayoutWithLLM(text) {
   return parsed;
 }
 
+function sleep(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function getDataUrlImageDimensions(dataUrl) {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return null;
+  const buf = Buffer.from(dataUrl.slice(comma + 1), "base64");
+  if (buf.length < 24) return null;
+  if (buf[0] === 0x89 && buf.toString("ascii", 1, 4) === "PNG") {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  return null;
+}
+
+function assertWanxImageDimensions(dataUrl) {
+  const dims = getDataUrlImageDimensions(dataUrl);
+  if (!dims) return;
+  const { width, height } = dims;
+  if (
+    width < WANX_MIN_PX || height < WANX_MIN_PX
+    || width > WANX_MAX_PX || height > WANX_MAX_PX
+  ) {
+    throw new Error(
+      "草图尺寸 " + width + "×" + height
+        + " 不符合万相要求（宽高均需在 " + WANX_MIN_PX + "–" + WANX_MAX_PX + " 像素之间）"
+    );
+  }
+}
+
+function extractWanxErrorMessage(errText) {
+  try {
+    const parsed = JSON.parse(errText);
+    return parsed.message || parsed.error?.message || parsed.code || errText;
+  } catch {
+    return errText;
+  }
+}
+
+async function submitSketchRenderTask(prompt, sketchDataUrl) {
+  const response = await fetch(WANX_IMAGE_URL, {
+    method: "POST",
+    headers: {
+      Authorization: "Bearer " + API_KEY,
+      "Content-Type": "application/json",
+      "X-DashScope-Async": "enable",
+    },
+    body: JSON.stringify({
+      model: WANX_MODEL,
+      input: {
+        function: "doodle",
+        prompt,
+        base_image_url: sketchDataUrl,
+      },
+      parameters: {
+        n: 1,
+        is_sketch: true,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const errText = await response.text();
+    throw new Error(extractWanxErrorMessage(errText));
+  }
+
+  const data = await response.json();
+  const taskId = data.output?.task_id;
+  if (!taskId) throw new Error("万相未返回 task_id");
+  return taskId;
+}
+
+async function pollSketchRenderTask(taskId) {
+  for (let attempt = 0; attempt < RENDER_POLL_MAX_ATTEMPTS; attempt++) {
+    if (attempt > 0) await sleep(RENDER_POLL_INTERVAL_MS);
+
+    const response = await fetch(WANX_TASK_BASE_URL + taskId, {
+      headers: { Authorization: "Bearer " + API_KEY },
+    });
+
+    if (!response.ok) {
+      const errText = await response.text();
+      throw new Error("查询渲染任务失败：" + response.status + " " + errText);
+    }
+
+    const data = await response.json();
+    const status = data.output?.task_status;
+
+    if (status === "SUCCEEDED") {
+      const result = data.output?.results?.find((item) => item.url);
+      if (!result?.url) throw new Error("渲染成功但未返回图片 URL");
+      return { imageUrl: result.url, taskId, usage: data.usage };
+    }
+
+    if (status === "FAILED") {
+      throw new Error(data.output?.message || data.output?.code || "渲染任务失败");
+    }
+  }
+
+  throw new Error("渲染超时，请稍后重试");
+}
+
+async function fetchImageAsDataUrl(imageUrl) {
+  const response = await fetch(imageUrl);
+  if (!response.ok) {
+    throw new Error("下载渲染结果失败：" + response.status);
+  }
+  const buffer = Buffer.from(await response.arrayBuffer());
+  const contentType = response.headers.get("content-type") || "image/png";
+  return "data:" + contentType + ";base64," + buffer.toString("base64");
+}
+
+async function renderSketchWithWanx(prompt, sketchDataUrl) {
+  const taskId = await submitSketchRenderTask(prompt, sketchDataUrl);
+  const { imageUrl, usage } = await pollSketchRenderTask(taskId);
+  const imageDataUrl = await fetchImageAsDataUrl(imageUrl);
+  return { imageUrl, imageDataUrl, taskId, usage };
+}
+
 function readRequestBody(req) {
   return new Promise((resolve, reject) => {
     let body = "";
@@ -192,12 +318,43 @@ const httpServer = createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && req.url === "/api/render-sketch") {
+    try {
+      const body = await readRequestBody(req);
+      const { prompt, sketchDataUrl } = JSON.parse(body || "{}");
+      if (!prompt || typeof prompt !== "string") {
+        res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "缺少 prompt 字段" }));
+        return;
+      }
+      if (!sketchDataUrl || typeof sketchDataUrl !== "string") {
+        res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "缺少 sketchDataUrl 字段" }));
+        return;
+      }
+      if (!/^data:image\/(png|jpeg|jpg|webp);base64,/i.test(sketchDataUrl)) {
+        res.writeHead(400, { ...CORS_HEADERS, "Content-Type": "application/json" });
+        res.end(JSON.stringify({ error: "sketchDataUrl 须为 data:image/...;base64,... 格式" }));
+        return;
+      }
+      assertWanxImageDimensions(sketchDataUrl);
+      const result = await renderSketchWithWanx(prompt.trim(), sketchDataUrl);
+      res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify(result));
+    } catch (err) {
+      res.writeHead(500, { ...CORS_HEADERS, "Content-Type": "application/json" });
+      res.end(JSON.stringify({ error: err.message }));
+    }
+    return;
+  }
+
   res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" });
   res.end(
     "DashScope proxy running.\n" +
     "WebSocket ASR: ws://127.0.0.1:" + PORT + "/asr\n" +
     "LLM parse: POST http://127.0.0.1:" + PORT + "/api/parse-drawing\n" +
-    "Sketch layout: POST http://127.0.0.1:" + PORT + "/api/parse-sketch-layout"
+    "Sketch layout: POST http://127.0.0.1:" + PORT + "/api/parse-sketch-layout\n" +
+    "Sketch render: POST http://127.0.0.1:" + PORT + "/api/render-sketch"
   );
 });
 
@@ -382,5 +539,6 @@ httpServer.listen(PORT, "127.0.0.1", () => {
   console.log("DashScope proxy: ws://127.0.0.1:" + PORT + "/asr");
   console.log("LLM parse:    http://127.0.0.1:" + PORT + "/api/parse-drawing");
   console.log("Sketch layout: http://127.0.0.1:" + PORT + "/api/parse-sketch-layout");
-  console.log("ASR model: " + ASR_MODEL + " | LLM: " + LLM_MODEL);
+  console.log("Sketch render: http://127.0.0.1:" + PORT + "/api/render-sketch");
+  console.log("ASR model: " + ASR_MODEL + " | LLM: " + LLM_MODEL + " | Wanx: " + WANX_MODEL);
 });
