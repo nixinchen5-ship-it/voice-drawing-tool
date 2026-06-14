@@ -555,6 +555,7 @@
       }
 
       const PARSE_API_URL = "http://" + location.hostname + ":8787/api/parse-drawing";
+      const SKETCH_PARSE_API_URL = "http://" + location.hostname + ":8787/api/parse-sketch-layout";
       const CW = canvas.width;
       const CH = canvas.height;
 
@@ -1013,6 +1014,112 @@
           elements,
           prompt: buildSketchPrompt(elements),
         };
+      }
+
+      const KNOWN_SKETCH_GLYPHS = new Set([
+        "pig", "tree", "sun", "cloud", "flower", "car", "dog", "cat",
+        "rabbit", "bird", "fish", "monkey", "house", "generic",
+      ]);
+
+      const VALID_POSITION_ANCHORS = new Set([
+        "top-left", "top-right", "bottom-left", "bottom-right",
+        "top-center", "bottom-center", "left", "right", "center", "top", "bottom",
+        "beside", "above", "below", "auto",
+      ]);
+
+      function glyphForLabel(label, suggestedGlyph) {
+        if (suggestedGlyph && KNOWN_SKETCH_GLYPHS.has(suggestedGlyph) && suggestedGlyph !== "generic") {
+          return suggestedGlyph;
+        }
+        for (const item of IMAGERY_LABELS) {
+          if (item.label === label || item.pattern.test(label)) return item.glyph;
+        }
+        return "generic";
+      }
+
+      function resolveElementCoords(anchor, index) {
+        if (POSITION_COORDS[anchor]) {
+          return { anchor, x: POSITION_COORDS[anchor].x, y: POSITION_COORDS[anchor].y };
+        }
+        const slot = SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length];
+        return { anchor: slot.anchor, x: slot.x, y: slot.y };
+      }
+
+      function normalizeSketchElement(raw, index) {
+        if (!raw?.label) return null;
+        const anchor = VALID_POSITION_ANCHORS.has(raw.anchor) ? raw.anchor : "auto";
+        const pos = resolveElementCoords(anchor === "auto" ? SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length].anchor : anchor, index);
+        const colorText = raw.colorHint || raw.color || "";
+        const colorInfo = colorText ? parseSketchColor(String(colorText)) : parseSketchColor("");
+        return {
+          label: String(raw.label).trim(),
+          glyph: glyphForLabel(raw.label, raw.glyph),
+          anchor: pos.anchor,
+          x: typeof raw.x === "number" ? Math.min(CW - 40, Math.max(40, raw.x)) : pos.x,
+          y: typeof raw.y === "number" ? Math.min(CH - 40, Math.max(40, raw.y)) : pos.y,
+          color: colorInfo.color,
+          colorHint: colorInfo.colorHint,
+          scale: raw.scale || 1,
+        };
+      }
+
+      function normalizeSketchLayout(raw) {
+        const elements = (raw.elements || [])
+          .map((el, i) => normalizeSketchElement(el, i))
+          .filter(Boolean);
+        return {
+          mode: "sketch",
+          elements,
+          prompt: raw.prompt || buildSketchPrompt(elements),
+        };
+      }
+
+      function needsSketchLLMFallback(text, layout) {
+        if (!layout?.elements?.length) return true;
+        const parts = splitImageryParts(normalizeInputText(text));
+        if (parts.length >= 2 && layout.elements.length < parts.length) return true;
+        return false;
+      }
+
+      const sketchLlmCache = new Map();
+
+      async function parseSketchLayoutWithLLM(text) {
+        const cacheKey = normalizeInputText(text);
+        if (sketchLlmCache.has(cacheKey)) {
+          return sketchLlmCache.get(cacheKey);
+        }
+        const response = await fetch(SKETCH_PARSE_API_URL, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text: cacheKey }),
+        });
+        if (!response.ok) {
+          const err = await response.json().catch(() => ({}));
+          throw new Error(err.error || "草图 AI 解析失败");
+        }
+        const result = await response.json();
+        sketchLlmCache.set(cacheKey, result);
+        if (sketchLlmCache.size > LLM_CACHE_MAX) {
+          sketchLlmCache.delete(sketchLlmCache.keys().next().value);
+        }
+        return result;
+      }
+
+      async function resolveSketchLayout(text) {
+        const ruleLayout = parseImageryLayout(text);
+        if (!needsSketchLLMFallback(text, ruleLayout)) {
+          sessionTiming.source = "规则";
+          return ruleLayout;
+        }
+        try {
+          const llmRaw = await parseSketchLayoutWithLLM(text);
+          sessionTiming.source = "AI";
+          return normalizeSketchLayout(llmRaw);
+        } catch (err) {
+          console.warn("Sketch LLM fallback failed:", err);
+          sessionTiming.source = ruleLayout.elements.length ? "规则" : "失败";
+          return ruleLayout;
+        }
       }
 
       function isSketchDrawCommand(text) {
@@ -1622,9 +1729,8 @@
             return;
           }
 
-          const layout = parseImageryLayout(drawingText);
+          const layout = await resolveSketchLayout(drawingText);
           sessionTiming.parseMs = performance.now() - parseStart;
-          sessionTiming.source = "草图";
           const validation = validateSketchLayout(drawingText, layout);
           if (validation.ok) {
             const drawStart = performance.now();
