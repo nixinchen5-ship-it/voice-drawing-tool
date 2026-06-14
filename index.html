@@ -894,6 +894,14 @@
         };
       }
 
+      function isSketchDrawCommand(text) {
+        const normalized = normalizeInputText(text);
+        return (
+          DRAW_INTENT.test(normalized) ||
+          /我想画|我要画|帮我画|给我画/.test(normalized)
+        );
+      }
+
       function isImagerySketchCommand(text) {
         const normalized = normalizeInputText(text);
         if (!IMAGERY_PATTERN.test(normalized)) return false;
@@ -1464,49 +1472,36 @@
         try {
           const parseStart = performance.now();
 
-          if (isImagerySketchCommand(drawingText)) {
-            const layout = parseImageryLayout(drawingText);
-            sessionTiming.parseMs = performance.now() - parseStart;
-            sessionTiming.source = "草图";
-            const validation = validateSketchLayout(drawingText, layout);
-            if (validation.ok) {
-              const drawStart = performance.now();
-              executeSketchLayout(layout);
-              sketchLayout = layout;
-              canvasMode = "sketch";
-              sessionTiming.drawMs = performance.now() - drawStart;
-              if (sessionTiming.asrEnd) {
-                sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
-              }
-              setVoiceMode("sketch", "草图模式 — 说「生成」开始上色");
-              setStatus(
-                drawingText + " ✓ 草图已更新（" + layout.elements.length + " 个意象）— 说「生成」开始上色 "
-                  + formatTimingSuffix(),
-                "result"
-              );
-            } else {
-              setStatus(validation.msg, "result");
+          if (!isSketchDrawCommand(drawingText)) {
+            setStatus(
+              "没听清绘图指令，请重新说：开始 → 描述意象与位置 → 结束 — " + RETRY_HINT,
+              "result"
+            );
+            resumeToControl();
+            return;
+          }
+
+          const layout = parseImageryLayout(drawingText);
+          sessionTiming.parseMs = performance.now() - parseStart;
+          sessionTiming.source = "草图";
+          const validation = validateSketchLayout(drawingText, layout);
+          if (validation.ok) {
+            const drawStart = performance.now();
+            executeSketchLayout(layout);
+            sketchLayout = layout;
+            canvasMode = "sketch";
+            sessionTiming.drawMs = performance.now() - drawStart;
+            if (sessionTiming.asrEnd) {
+              sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
             }
+            setVoiceMode("sketch", "草图模式 — 说「生成」开始上色");
+            setStatus(
+              drawingText + " ✓ 草图已更新（" + layout.elements.length + " 个意象）— 说「生成」开始上色 "
+                + formatTimingSuffix(),
+              "result"
+            );
           } else {
-            const result = await parseCommand(drawingText);
-            const parseEnd = performance.now();
-            sessionTiming.parseMs = parseEnd - parseStart;
-            const validation = validateBeforeDraw(drawingText, result);
-            if (validation.ok) {
-              const drawStart = performance.now();
-              executeCommands(result);
-              canvasMode = "vector";
-              sessionTiming.drawMs = performance.now() - drawStart;
-              if (sessionTiming.asrEnd) {
-                sessionTiming.responseMs = performance.now() - sessionTiming.asrEnd;
-              }
-              setStatus(
-                drawingText + " ✓ 已绘制 " + result.shapes.length + " 个图形 " + formatTimingSuffix(),
-                "result"
-              );
-            } else {
-              setStatus(validation.msg, "result");
-            }
+            setStatus(validation.msg, "result");
           }
         } catch (err) {
           setStatus(getParseFailureMessage(drawingText) + " — " + RETRY_HINT, "error");
