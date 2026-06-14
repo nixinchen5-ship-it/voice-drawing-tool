@@ -597,6 +597,51 @@
         });
       }
 
+      const WANX_MIN_PX = 512;
+      const WANX_MAX_PX = 4096;
+
+      function exportSketchForRender() {
+        let w = canvas.width;
+        let h = canvas.height;
+        let scale = 1;
+        if (h < WANX_MIN_PX) scale = Math.max(scale, WANX_MIN_PX / h);
+        if (w < WANX_MIN_PX) scale = Math.max(scale, WANX_MIN_PX / w);
+        let outW = Math.round(w * scale);
+        let outH = Math.round(h * scale);
+        if (outW > WANX_MAX_PX || outH > WANX_MAX_PX) {
+          const cap = WANX_MAX_PX / Math.max(outW, outH);
+          outW = Math.round(outW * cap);
+          outH = Math.round(outH * cap);
+        }
+        if (outW === w && outH === h) {
+          return canvas.toDataURL("image/png");
+        }
+        const off = document.createElement("canvas");
+        off.width = outW;
+        off.height = outH;
+        const offCtx = off.getContext("2d");
+        offCtx.fillStyle = "#ffffff";
+        offCtx.fillRect(0, 0, outW, outH);
+        offCtx.imageSmoothingEnabled = true;
+        offCtx.imageSmoothingQuality = "high";
+        offCtx.drawImage(canvas, 0, 0, outW, outH);
+        return off.toDataURL("image/png");
+      }
+
+      function formatRenderError(message) {
+        const msg = message || "渲染失败";
+        if (/512|4096|height of the image|width of the image|image should be/i.test(msg)) {
+          return msg + " — 草图尺寸不符合万相要求，请刷新页面后重试";
+        }
+        if (/AccessDenied|InvalidApiKey|Unauthorized|未开通|not authorized|Forbidden/i.test(msg)) {
+          return msg + " — 请确认 API Key 已开通万相图像编辑";
+        }
+        if (/timeout|超时/i.test(msg)) {
+          return msg + " — 可稍后重试";
+        }
+        return msg;
+      }
+
       async function triggerGenerate() {
         if (isRendering) return;
         if (!sketchLayout?.elements?.length) {
@@ -619,7 +664,7 @@
         const renderStart = performance.now();
 
         try {
-          const sketchDataUrl = canvas.toDataURL("image/png");
+          const sketchDataUrl = exportSketchForRender();
           const response = await fetch(RENDER_API_URL, {
             method: "POST",
             headers: { "Content-Type": "application/json" },
@@ -636,7 +681,7 @@
           setStatus("✓ 插画已生成（耗时 " + elapsed + "ms）— 说「保存」可下载 PNG", "result");
         } catch (err) {
           addUiHistoryEntry("生成", "✗ " + (err.message || "失败"));
-          setStatus((err.message || "渲染失败") + " — 请确认 API Key 已开通万相图像编辑", "error");
+          setStatus(formatRenderError(err.message), "error");
         } finally {
           setGenerateBusy(false);
         }

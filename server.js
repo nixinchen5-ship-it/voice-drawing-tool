@@ -16,6 +16,8 @@ const LLM_MODEL = process.env.DASHSCOPE_LLM_MODEL || "qwen-turbo";
 const WANX_MODEL = process.env.DASHSCOPE_WANX_MODEL || "wanx2.1-imageedit";
 const RENDER_POLL_INTERVAL_MS = Number(process.env.RENDER_POLL_INTERVAL_MS || 2000);
 const RENDER_POLL_MAX_ATTEMPTS = Number(process.env.RENDER_POLL_MAX_ATTEMPTS || 60);
+const WANX_MIN_PX = 512;
+const WANX_MAX_PX = 4096;
 
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
@@ -147,6 +149,41 @@ function sleep(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function getDataUrlImageDimensions(dataUrl) {
+  const comma = dataUrl.indexOf(",");
+  if (comma < 0) return null;
+  const buf = Buffer.from(dataUrl.slice(comma + 1), "base64");
+  if (buf.length < 24) return null;
+  if (buf[0] === 0x89 && buf.toString("ascii", 1, 4) === "PNG") {
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  return null;
+}
+
+function assertWanxImageDimensions(dataUrl) {
+  const dims = getDataUrlImageDimensions(dataUrl);
+  if (!dims) return;
+  const { width, height } = dims;
+  if (
+    width < WANX_MIN_PX || height < WANX_MIN_PX
+    || width > WANX_MAX_PX || height > WANX_MAX_PX
+  ) {
+    throw new Error(
+      "草图尺寸 " + width + "×" + height
+        + " 不符合万相要求（宽高均需在 " + WANX_MIN_PX + "–" + WANX_MAX_PX + " 像素之间）"
+    );
+  }
+}
+
+function extractWanxErrorMessage(errText) {
+  try {
+    const parsed = JSON.parse(errText);
+    return parsed.message || parsed.error?.message || parsed.code || errText;
+  } catch {
+    return errText;
+  }
+}
+
 async function submitSketchRenderTask(prompt, sketchDataUrl) {
   const response = await fetch(WANX_IMAGE_URL, {
     method: "POST",
@@ -171,7 +208,7 @@ async function submitSketchRenderTask(prompt, sketchDataUrl) {
 
   if (!response.ok) {
     const errText = await response.text();
-    throw new Error("万相渲染请求失败：" + response.status + " " + errText);
+    throw new Error(extractWanxErrorMessage(errText));
   }
 
   const data = await response.json();
@@ -300,6 +337,7 @@ const httpServer = createServer(async (req, res) => {
         res.end(JSON.stringify({ error: "sketchDataUrl 须为 data:image/...;base64,... 格式" }));
         return;
       }
+      assertWanxImageDimensions(sketchDataUrl);
       const result = await renderSketchWithWanx(prompt.trim(), sketchDataUrl);
       res.writeHead(200, { ...CORS_HEADERS, "Content-Type": "application/json" });
       res.end(JSON.stringify(result));
