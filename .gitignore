@@ -1,3 +1,5 @@
 node_modules/
 .env
 _write_html.py
+js/app.legacy.js
+js/app.clean.js
