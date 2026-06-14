@@ -1173,6 +1173,246 @@
         }
       }
 
+      const SKETCH_STYLE = {
+        strokeStyle: "#9ca3af",
+        lineWidth: 1.5,
+        globalAlpha: 0.88,
+      };
+
+      function applySketchStyle() {
+        ctx.save();
+        ctx.strokeStyle = SKETCH_STYLE.strokeStyle;
+        ctx.fillStyle = "transparent";
+        ctx.lineWidth = SKETCH_STYLE.lineWidth;
+        ctx.globalAlpha = SKETCH_STYLE.globalAlpha;
+        ctx.lineCap = "round";
+        ctx.lineJoin = "round";
+      }
+
+      function resetSketchStyle() {
+        ctx.restore();
+      }
+
+      function sketchStroke() {
+        ctx.stroke();
+      }
+
+      function drawSketchPig(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 8 * s, 42 * s, 28 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.arc(x + 38 * s, y - 18 * s, 16 * s, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x + 30 * s, y - 32 * s);
+        ctx.lineTo(x + 36 * s, y - 44 * s);
+        ctx.lineTo(x + 42 * s, y - 30 * s);
+        sketchStroke();
+        for (const dx of [-22, -8, 8, 22]) {
+          ctx.beginPath();
+          ctx.moveTo(x + dx * s, y + 30 * s);
+          ctx.lineTo(x + dx * s, y + 48 * s);
+          sketchStroke();
+        }
+      }
+
+      function drawSketchTree(x, y, scale) {
+        const s = scale || 1;
+        const h = 55 * s;
+        ctx.beginPath();
+        ctx.moveTo(x, y - h);
+        ctx.lineTo(x - 38 * s, y + 8 * s);
+        ctx.lineTo(x + 38 * s, y + 8 * s);
+        ctx.closePath();
+        sketchStroke();
+        ctx.strokeRect(x - 8 * s, y + 8 * s, 16 * s, 42 * s);
+      }
+
+      function drawSketchSun(x, y, scale) {
+        const s = scale || 1;
+        const r = 28 * s;
+        ctx.beginPath();
+        ctx.arc(x, y, r, 0, Math.PI * 2);
+        sketchStroke();
+        for (let i = 0; i < 8; i++) {
+          const angle = (Math.PI * 2 * i) / 8;
+          ctx.beginPath();
+          ctx.moveTo(x + Math.cos(angle) * (r + 6 * s), y + Math.sin(angle) * (r + 6 * s));
+          ctx.lineTo(x + Math.cos(angle) * (r + 20 * s), y + Math.sin(angle) * (r + 20 * s));
+          sketchStroke();
+        }
+      }
+
+      function drawSketchCloud(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.arc(x - 20 * s, y, 14 * s, 0, Math.PI * 2);
+        ctx.arc(x, y - 10 * s, 18 * s, 0, Math.PI * 2);
+        ctx.arc(x + 22 * s, y, 15 * s, 0, Math.PI * 2);
+        sketchStroke();
+      }
+
+      function drawSketchFlower(x, y, scale) {
+        const s = scale || 1;
+        for (let i = 0; i < 6; i++) {
+          const angle = (Math.PI * 2 * i) / 6;
+          ctx.beginPath();
+          ctx.arc(x + Math.cos(angle) * 14 * s, y + Math.sin(angle) * 14 * s, 8 * s, 0, Math.PI * 2);
+          sketchStroke();
+        }
+        ctx.beginPath();
+        ctx.arc(x, y, 6 * s, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x, y + 8 * s);
+        ctx.lineTo(x, y + 38 * s);
+        sketchStroke();
+      }
+
+      function drawSketchCar(x, y, scale) {
+        const s = scale || 1;
+        ctx.strokeRect(x - 50 * s, y - 12 * s, 100 * s, 28 * s);
+        ctx.beginPath();
+        ctx.moveTo(x - 28 * s, y - 12 * s);
+        ctx.lineTo(x - 14 * s, y - 28 * s);
+        ctx.lineTo(x + 24 * s, y - 28 * s);
+        ctx.lineTo(x + 38 * s, y - 12 * s);
+        sketchStroke();
+        for (const dx of [-32, 32]) {
+          ctx.beginPath();
+          ctx.arc(x + dx * s, y + 20 * s, 12 * s, 0, Math.PI * 2);
+          sketchStroke();
+        }
+      }
+
+      function drawSketchDog(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 6 * s, 34 * s, 20 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.arc(x + 32 * s, y - 10 * s, 14 * s, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x + 40 * s, y - 4 * s);
+        ctx.lineTo(x + 54 * s, y + 2 * s);
+        sketchStroke();
+      }
+
+      function drawSketchCat(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 10 * s, 30 * s, 18 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.arc(x + 28 * s, y - 8 * s, 13 * s, 0, Math.PI * 2);
+        sketchStroke();
+        for (const sign of [-1, 1]) {
+          ctx.beginPath();
+          ctx.moveTo(x + (28 + sign * 6) * s, y - 20 * s);
+          ctx.lineTo(x + (28 + sign * 14) * s, y - 32 * s);
+          ctx.lineTo(x + (28 + sign * 2) * s, y - 18 * s);
+          sketchStroke();
+        }
+      }
+
+      function drawSketchRabbit(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y + 12 * s, 26 * s, 20 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+        for (const sign of [-1, 1]) {
+          ctx.beginPath();
+          ctx.ellipse(x + sign * 10 * s, y - 28 * s, 7 * s, 22 * s, 0, 0, Math.PI * 2);
+          sketchStroke();
+        }
+      }
+
+      function drawSketchBird(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.moveTo(x - 24 * s, y);
+        ctx.quadraticCurveTo(x, y - 18 * s, x + 28 * s, y);
+        ctx.quadraticCurveTo(x, y + 10 * s, x - 24 * s, y);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x - 6 * s, y - 4 * s);
+        ctx.lineTo(x - 20 * s, y - 16 * s);
+        sketchStroke();
+      }
+
+      function drawSketchFish(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.ellipse(x, y, 36 * s, 20 * s, 0, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x - 36 * s, y);
+        ctx.lineTo(x - 56 * s, y - 14 * s);
+        ctx.lineTo(x - 56 * s, y + 14 * s);
+        ctx.closePath();
+        sketchStroke();
+      }
+
+      function drawSketchMonkey(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.arc(x, y, 24 * s, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.arc(x - 26 * s, y - 4 * s, 10 * s, 0, Math.PI * 2);
+        ctx.arc(x + 26 * s, y - 4 * s, 10 * s, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.arc(x, y + 6 * s, 10 * s, 0, Math.PI * 2);
+        sketchStroke();
+      }
+
+      function drawSketchHouse(x, y, scale) {
+        const s = scale || 1;
+        ctx.beginPath();
+        ctx.moveTo(x, y - 42 * s);
+        ctx.lineTo(x - 40 * s, y + 4 * s);
+        ctx.lineTo(x + 40 * s, y + 4 * s);
+        ctx.closePath();
+        sketchStroke();
+        ctx.strokeRect(x - 34 * s, y + 4 * s, 68 * s, 46 * s);
+      }
+
+      const SKETCH_GLYPH_DRAWERS = {
+        pig: drawSketchPig,
+        tree: drawSketchTree,
+        sun: drawSketchSun,
+        cloud: drawSketchCloud,
+        flower: drawSketchFlower,
+        car: drawSketchCar,
+        dog: drawSketchDog,
+        cat: drawSketchCat,
+        rabbit: drawSketchRabbit,
+        bird: drawSketchBird,
+        fish: drawSketchFish,
+        monkey: drawSketchMonkey,
+        house: drawSketchHouse,
+      };
+
+      function drawSketchGlyph(glyph, x, y, scale) {
+        const drawer = SKETCH_GLYPH_DRAWERS[glyph];
+        if (!drawer) return;
+        applySketchStyle();
+        drawer(x, y, scale || 1);
+        resetSketchStyle();
+      }
+
+      function executeSketchLayout(layout) {
+        if (!layout?.elements?.length) return;
+        for (const el of layout.elements) {
+          drawSketchGlyph(el.glyph, el.x, el.y, el.scale);
+        }
+        pushHistory();
+      }
+
       const LLM_CACHE_MAX = 50;
       const llmCache = new Map();
 
