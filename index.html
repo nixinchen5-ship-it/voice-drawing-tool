@@ -109,11 +109,11 @@
       <p>本工具仅通过语音操作，无需鼠标或键盘（首次需授权麦克风）。</p>
       <div class="hint-list">
         1. 唤醒：说「小画」<br>
-        2. 画画：先说「开始」，再说绘图指令，最后说「结束」（未说「开始」不解析绘图）<br>
-        3. 撤销：说「撤销」或「撤销上一步」<br>
-        4. 返回：说「返回」或「返回上一步」<br>
-        5. 清空：说「清空画布」<br>
-        6. 保存：说「保存」<br>
+        2. 草图：「开始」→ 描述意象与位置（如靠左画一只猪）→「结束」<br>
+        3. 渲染：说「生成」将草图变为完整插画（即将支持）<br>
+        4. 撤销：说「撤销」或「撤销上一步」<br>
+        5. 返回：说「返回」或「返回上一步」<br>
+        6. 清空：说「清空画布」；保存：说「保存」<br>
         <small style="color:#888">需同时运行 npm run start:asr</small>
       </div>
       <button type="button" id="grantMicBtn">允许麦克风并开始</button>
@@ -123,7 +123,7 @@
     <h1>AI语音绘图工具</h1>
     <div class="voice-hints" id="voiceHints" aria-label="语音提示">
       <span class="mode-badge waiting" id="modeBadge">待唤醒</span>
-      <span id="voiceHintText">授权后说「小画」唤醒；画画时先说「开始」、再说指令、最后说「结束」</span>
+      <span id="voiceHintText">授权后说「小画」唤醒；草图：「开始」→ 意象与位置 →「结束」；完成后说「生成」</span>
     </div>
     <div class="speech-panel">
       <div class="status-bar" id="statusBar" role="status" aria-live="polite">
@@ -153,11 +153,11 @@
       const statusBar = document.getElementById("statusBar");
       const statusText = document.getElementById("statusText");
 
-      const HELP_TEXT = "指令：①「小画」唤醒；②画画时「开始」→绘图指令→「结束」；"
-        + "③「撤销」撤销上一步；④「返回」或「返回上一步」恢复；⑤「清空画布」；⑥「保存」。"
-        + " 意象构图（猪/树/太阳等）会生成草图，说「生成」可上色（PR #14）。";
+      const HELP_TEXT = "指令：①「小画」唤醒；②草图：「开始」→ 意象与位置 →「结束」；"
+        + "③「生成」将草图渲染为插画；④「撤销」；⑤「返回」；⑥「清空画布」；⑦「保存」。"
+        + " 仅草图模式，不再绘制矢量图形。";
 
-      const RETRY_HINT = "可尝试：「开始」→「画一个红色的圆在左边」→「结束」";
+      const RETRY_HINT = "可尝试：「开始」→「靠左画一只红色的猪，中间画一棵树」→「结束」";
 
       const WAKE_PATTERN = /小画|小话|校画/;
       const START_PATTERN = /^开始$/;
@@ -172,7 +172,7 @@
       let isAwake = false;
       let listenState = "wake";
       let appMode = "idle";
-      let canvasMode = "vector";
+      let canvasMode = "sketch";
       let sketchLayout = null;
       let mediaStream = null;
       let audioContext = null;
@@ -251,7 +251,7 @@
       function clearCanvas() {
         ctx.fillStyle = "#ffffff";
         ctx.fillRect(0, 0, canvas.width, canvas.height);
-        canvasMode = "vector";
+        canvasMode = "sketch";
         sketchLayout = null;
         pushHistory();
       }
@@ -796,8 +796,6 @@
         { label: "房子", glyph: "house", pattern: /房子|小屋|房屋/ },
       ];
 
-      const IMAGERY_PATTERN = /猪|猴子|猴|树|太阳|云|花|车|汽车|小狗|小猫|狗|猫|兔|鸟|鱼|房子|小屋|房屋/;
-
       const SKETCH_LAYOUT_SLOTS = [
         { x: 200, y: 300 },
         { x: 400, y: 280 },
@@ -810,6 +808,39 @@
         for (const item of IMAGERY_LABELS) {
           if (item.pattern.test(part)) return item;
         }
+        return null;
+      }
+
+      const IMAGERY_NOISE_WORDS = /我想画|我要画|帮我画|给我画|画|绘|绘制|一个|一只|一座|一条|一幅|在|靠|的|了|啦|吧|呢|点|一下/g;
+      const IMAGERY_POSITION_WORDS = /左边|右侧|靠左|靠右|中间|上方|下面|旁边|左上角|右上角|左下角|右下角|顶部|底部|天空|左侧|右边|上边|下边|居中|中央|中心/g;
+      const IMAGERY_COLOR_WORDS = /红色|蓝色|绿色|黄色|黑色|白色|紫色|橙色|红|蓝|绿|黄|黑|白|紫|橙/g;
+
+      function extractImageryNoun(part) {
+        const regexMatch = part.match(/(?:画|绘|绘制)(?:一个|一只|一座|一条|一幅)?\s*(.+?)(?:在|靠|旁边|上面|下面|左边|右边|$)/);
+        if (regexMatch) {
+          const noun = regexMatch[1]
+            .replace(IMAGERY_POSITION_WORDS, "")
+            .replace(IMAGERY_COLOR_WORDS, "")
+            .replace(/大一点|小一点|较大|较小/g, "")
+            .trim();
+          if (noun.length >= 1 && noun.length <= 10) return noun;
+        }
+
+        let t = part
+          .replace(IMAGERY_NOISE_WORDS, "")
+          .replace(IMAGERY_POSITION_WORDS, "")
+          .replace(IMAGERY_COLOR_WORDS, "")
+          .replace(/大一点|小一点|较大|较小/g, "")
+          .trim();
+        if (t.length >= 1 && t.length <= 10) return t;
+        return null;
+      }
+
+      function resolveImageryMatch(part) {
+        const known = detectImageryInPart(part);
+        if (known) return { label: known.label, glyph: known.glyph };
+        const noun = extractImageryNoun(part);
+        if (noun) return { label: noun, glyph: "generic" };
         return null;
       }
 
@@ -859,7 +890,7 @@
 
         for (let i = 0; i < parts.length; i++) {
           const part = parts[i];
-          const match = detectImageryInPart(part);
+          const match = resolveImageryMatch(part);
           if (!match) continue;
           const pos = resolveImageryPosition(part, elements.length, prev);
           const element = {
@@ -874,7 +905,7 @@
         }
 
         if (elements.length === 0) {
-          const whole = detectImageryInPart(normalized);
+          const whole = resolveImageryMatch(normalized);
           if (whole) {
             const pos = resolveImageryPosition(normalized, 0, null);
             elements.push({
@@ -902,21 +933,11 @@
         );
       }
 
-      function isImagerySketchCommand(text) {
-        const normalized = normalizeInputText(text);
-        if (!IMAGERY_PATTERN.test(normalized)) return false;
-        if (parseImageryLayout(normalized).elements.length === 0) return false;
-        const hasIntent =
-          DRAW_INTENT.test(normalized) ||
-          /我想画|我要画|帮我画|给我画/.test(normalized);
-        return hasIntent || detectImageryInPart(normalized) !== null;
-      }
-
       function validateSketchLayout(text, layout) {
         if (!layout?.elements?.length) {
           return {
             ok: false,
-            msg: "没识别到可画的意象，请说清楚，例如：左边画一只猪，旁边画一棵树 — " + RETRY_HINT,
+            msg: "没识别到意象，请说清楚画什么，例如：靠左画一只猪，旁边画一棵树 — " + RETRY_HINT,
           };
         }
         return { ok: true };
@@ -1411,6 +1432,31 @@
         ctx.strokeRect(x - 34 * s, y + 4 * s, 68 * s, 46 * s);
       }
 
+      function drawSketchGeneric(x, y, scale, label) {
+        const s = scale || 1;
+        const w = 72 * s;
+        const h = 52 * s;
+        ctx.beginPath();
+        ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
+        sketchStroke();
+        ctx.beginPath();
+        ctx.moveTo(x - w * 0.3, y - h * 0.1);
+        ctx.lineTo(x + w * 0.3, y + h * 0.1);
+        ctx.moveTo(x + w * 0.3, y - h * 0.1);
+        ctx.lineTo(x - w * 0.3, y + h * 0.1);
+        sketchStroke();
+        if (label) {
+          ctx.save();
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = "#6b7280";
+          ctx.font = Math.round(14 * s) + "px sans-serif";
+          ctx.textAlign = "center";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, x, y);
+          ctx.restore();
+        }
+      }
+
       const SKETCH_GLYPH_DRAWERS = {
         pig: drawSketchPig,
         tree: drawSketchTree,
@@ -1425,20 +1471,25 @@
         fish: drawSketchFish,
         monkey: drawSketchMonkey,
         house: drawSketchHouse,
+        generic: drawSketchGeneric,
       };
 
-      function drawSketchGlyph(glyph, x, y, scale) {
+      function drawSketchGlyph(glyph, x, y, scale, label) {
         const drawer = SKETCH_GLYPH_DRAWERS[glyph];
         if (!drawer) return;
         applySketchStyle();
-        drawer(x, y, scale || 1);
+        if (glyph === "generic") {
+          drawer(x, y, scale || 1, label);
+        } else {
+          drawer(x, y, scale || 1);
+        }
         resetSketchStyle();
       }
 
       function executeSketchLayout(layout) {
         if (!layout?.elements?.length) return;
         for (const el of layout.elements) {
-          drawSketchGlyph(el.glyph, el.x, el.y, el.scale);
+          drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label);
         }
         pushHistory();
       }
