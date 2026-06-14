@@ -797,12 +797,90 @@
       ];
 
       const SKETCH_LAYOUT_SLOTS = [
-        { x: 200, y: 300 },
-        { x: 400, y: 280 },
-        { x: 600, y: 300 },
-        { x: 400, y: 120 },
-        { x: 300, y: 380 },
+        { anchor: "left", x: 160, y: 250 },
+        { anchor: "center", x: 400, y: 250 },
+        { anchor: "right", x: 640, y: 250 },
+        { anchor: "top-center", x: 400, y: 80 },
+        { anchor: "bottom-center", x: 400, y: 420 },
       ];
+
+      const POSITION_COORDS = {
+        "top-left": { x: 120, y: 80 },
+        "top-right": { x: 680, y: 80 },
+        "bottom-left": { x: 120, y: 420 },
+        "bottom-right": { x: 680, y: 420 },
+        "top-center": { x: 400, y: 80 },
+        "bottom-center": { x: 400, y: 420 },
+        left: { x: 160, y: 250 },
+        right: { x: 640, y: 250 },
+        center: { x: 400, y: 250 },
+        top: { x: 400, y: 110 },
+        bottom: { x: 400, y: 400 },
+      };
+
+      const POSITION_ANCHOR_RULES = [
+        { anchor: "top-left", pattern: /左上角/ },
+        { anchor: "top-right", pattern: /右上角/ },
+        { anchor: "bottom-left", pattern: /左下角/ },
+        { anchor: "bottom-right", pattern: /右下角/ },
+        { anchor: "top-center", pattern: /中间正上方|正上方|顶部居中|中间上方/ },
+        { anchor: "bottom-center", pattern: /中间正下方|正下方|底部居中|中间下方/ },
+        { anchor: "left", pattern: /靠左|左边|左侧/ },
+        { anchor: "right", pattern: /靠右|右边|右侧/ },
+        { anchor: "center", pattern: /中间|居中|中央|中心/ },
+        { anchor: "top", pattern: /上边|上方|上面|顶部|天空/ },
+        { anchor: "bottom", pattern: /下边|下方|下面|底部/ },
+      ];
+
+      const ANCHOR_LABELS = {
+        "top-left": "左上角",
+        "top-right": "右上角",
+        "bottom-left": "左下角",
+        "bottom-right": "右下角",
+        "top-center": "中间正上方",
+        "bottom-center": "中间正下方",
+        left: "靠左",
+        right: "靠右",
+        center: "中间",
+        top: "上方",
+        bottom: "下方",
+        beside: "旁边",
+        above: "上方",
+        below: "下方",
+        auto: "自动布局",
+      };
+
+      function detectPositionAnchor(part, index, prevElement) {
+        for (const rule of POSITION_ANCHOR_RULES) {
+          if (rule.pattern.test(part)) {
+            const coords = POSITION_COORDS[rule.anchor];
+            return { anchor: rule.anchor, x: coords.x, y: coords.y };
+          }
+        }
+        if (/旁边|挨着|邻近|附近|边上/.test(part) && prevElement) {
+          return {
+            anchor: "beside",
+            x: Math.min(CW - 100, Math.max(100, prevElement.x + 200)),
+            y: prevElement.y,
+          };
+        }
+        if (/(?:在|往)?上方|在上面|在上边/.test(part) && prevElement) {
+          return {
+            anchor: "above",
+            x: prevElement.x,
+            y: Math.max(60, prevElement.y - 100),
+          };
+        }
+        if (/(?:在|往)?下方|在下面|在下边/.test(part) && prevElement) {
+          return {
+            anchor: "below",
+            x: prevElement.x,
+            y: Math.min(CH - 60, prevElement.y + 100),
+          };
+        }
+        const slot = SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length];
+        return { anchor: slot.anchor, x: slot.x, y: slot.y };
+      }
 
       function detectImageryInPart(part) {
         for (const item of IMAGERY_LABELS) {
@@ -812,7 +890,7 @@
       }
 
       const IMAGERY_NOISE_WORDS = /我想画|我要画|帮我画|给我画|画|绘|绘制|一个|一只|一座|一条|一幅|在|靠|的|了|啦|吧|呢|点|一下/g;
-      const IMAGERY_POSITION_WORDS = /左边|右侧|靠左|靠右|中间|上方|下面|旁边|左上角|右上角|左下角|右下角|顶部|底部|天空|左侧|右边|上边|下边|居中|中央|中心/g;
+      const IMAGERY_POSITION_WORDS = /左边|右侧|靠左|靠右|中间正上方|中间正下方|正上方|正下方|中间|上方|下面|旁边|左上角|右上角|左下角|右下角|顶部|底部|天空|左侧|右边|上边|下边|居中|中央|中心|顶部居中|底部居中|中间上方|中间下方/g;
       const IMAGERY_COLOR_WORDS = /红色|蓝色|绿色|黄色|黑色|白色|紫色|橙色|红|蓝|绿|黄|黑|白|紫|橙/g;
 
       function extractImageryNoun(part) {
@@ -844,25 +922,6 @@
         return null;
       }
 
-      function resolveImageryPosition(part, index, prevElement) {
-        if (/左上/.test(part)) return { x: 140, y: 120 };
-        if (/右上/.test(part)) return { x: 660, y: 120 };
-        if (/左下/.test(part)) return { x: 140, y: 400 };
-        if (/右下/.test(part)) return { x: 660, y: 400 };
-        if (/左边|左侧|靠左/.test(part)) return { x: 180, y: 300 };
-        if (/右边|右侧|靠右/.test(part)) return { x: 620, y: 300 };
-        if (/上边|上方|上面|顶部|天空/.test(part)) return { x: 400, y: 110 };
-        if (/下边|下方|下面|底部/.test(part)) return { x: 400, y: 400 };
-        if (/中间|居中|中央|中心/.test(part)) return { x: 400, y: 280 };
-        if (/旁边|挨着|邻近|附近|边上/.test(part) && prevElement) {
-          return {
-            x: Math.min(CW - 100, Math.max(100, prevElement.x + 200)),
-            y: prevElement.y,
-          };
-        }
-        return SKETCH_LAYOUT_SLOTS[index % SKETCH_LAYOUT_SLOTS.length];
-      }
-
       function splitImageryParts(text) {
         return text
           .split(/(?:，|,|；|;|然后|接着|再画|再|并且|以及|和)/)
@@ -892,10 +951,11 @@
           const part = parts[i];
           const match = resolveImageryMatch(part);
           if (!match) continue;
-          const pos = resolveImageryPosition(part, elements.length, prev);
+          const pos = detectPositionAnchor(part, elements.length, prev);
           const element = {
             label: match.label,
             glyph: match.glyph,
+            anchor: pos.anchor,
             x: pos.x,
             y: pos.y,
             scale: /大一点|较大|大/.test(part) ? 1.25 : /小一点|较小|小/.test(part) ? 0.8 : 1,
@@ -907,10 +967,11 @@
         if (elements.length === 0) {
           const whole = resolveImageryMatch(normalized);
           if (whole) {
-            const pos = resolveImageryPosition(normalized, 0, null);
+            const pos = detectPositionAnchor(normalized, 0, null);
             elements.push({
               label: whole.label,
               glyph: whole.glyph,
+              anchor: pos.anchor,
               x: pos.x,
               y: pos.y,
               scale: 1,
