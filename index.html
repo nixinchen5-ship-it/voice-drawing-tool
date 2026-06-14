@@ -397,6 +397,9 @@
 
       let appDrawMode = "sketch";
       let isRendering = false;
+      let renderStatusTimer = null;
+      const RENDER_MAX_WAIT_SEC = 120;
+      const RENDER_CLIENT_TIMEOUT_MS = 125000;
       const MAX_UI_HISTORY = 8;
 
       let asrWs = null;
@@ -634,6 +637,9 @@
 
       function formatRenderError(message) {
         const msg = message || "渲染失败";
+        if (/abort|aborted/i.test(msg)) {
+          return "渲染等待超时（约 " + RENDER_MAX_WAIT_SEC + " 秒）— 请检查网络后重试";
+        }
         if (/512|4096|height of the image|width of the image|image should be/i.test(msg)) {
           return msg + " — 草图尺寸不符合万相要求，请刷新页面后重试";
         }
@@ -644,6 +650,40 @@
           return msg + " — 可稍后重试";
         }
         return msg;
+      }
+
+      function clearRenderStatusTimer() {
+        if (renderStatusTimer) {
+          clearInterval(renderStatusTimer);
+          renderStatusTimer = null;
+        }
+      }
+
+      function renderWaitStatusMessage(elapsedSec) {
+        if (elapsedSec < 3) return "正在提交渲染任务…";
+        if (elapsedSec < 15) {
+          return "万相生成中，约需 10–30 秒…（已等待 " + elapsedSec + " 秒）";
+        }
+        if (elapsedSec < 30) {
+          return "仍在生成中，请稍候…（已等待 " + elapsedSec + " 秒）";
+        }
+        if (elapsedSec < 60) {
+          return "生成时间较长，继续等待…（已等待 " + elapsedSec + " 秒）";
+        }
+        if (elapsedSec < RENDER_MAX_WAIT_SEC) {
+          return "接近最长等待时间，请耐心等待…（已等待 " + elapsedSec + " 秒）";
+        }
+        return "已达最长等待 " + RENDER_MAX_WAIT_SEC + " 秒，即将超时…";
+      }
+
+      function startRenderStatusTicker(renderStart) {
+        clearRenderStatusTimer();
+        const tick = () => {
+          const elapsedSec = Math.floor((performance.now() - renderStart) / 1000);
+          setStatus(renderWaitStatusMessage(elapsedSec), "partial");
+        };
+        tick();
+        renderStatusTimer = setInterval(tick, 1000);
       }
 
       async function triggerGenerate() {
@@ -664,8 +704,11 @@
 
         setAppDrawMode("render");
         setGenerateBusy(true);
-        setStatus("正在调用万相渲染，约需 10–30 秒…", "partial");
         const renderStart = performance.now();
+        startRenderStatusTicker(renderStart);
+
+        const abortController = new AbortController();
+        const abortTimer = setTimeout(() => abortController.abort(), RENDER_CLIENT_TIMEOUT_MS);
 
         try {
           const sketchDataUrl = exportSketchForRender();
@@ -673,6 +716,7 @@
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ prompt, sketchDataUrl }),
+            signal: abortController.signal,
           });
           const data = await response.json();
           if (!response.ok) {
@@ -687,6 +731,8 @@
           addUiHistoryEntry("生成", "✗ " + (err.message || "失败"));
           setStatus(formatRenderError(err.message), "error");
         } finally {
+          clearTimeout(abortTimer);
+          clearRenderStatusTimer();
           setGenerateBusy(false);
         }
       }
