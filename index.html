@@ -235,6 +235,66 @@
       min-height: 1.4em;
       word-break: break-word;
     }
+    .prompt-block-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .prompt-block-header h3 { margin-bottom: 0; }
+    .prompt-action-btn {
+      font-size: 0.72rem;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid #d3adf7;
+      background: #fff;
+      color: #722ed1;
+      cursor: pointer;
+      font-family: inherit;
+      white-space: nowrap;
+    }
+    .prompt-action-btn:hover { background: #f9f0ff; }
+    .style-preset-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 8px;
+    }
+    .style-preset-btn {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid #d9d9d9;
+      background: #fff;
+      cursor: pointer;
+      font-family: inherit;
+    }
+    .style-preset-btn:hover { border-color: #91caff; }
+    .style-preset-btn.active {
+      border-color: #1677ff;
+      background: #e6f4ff;
+      color: #1677ff;
+    }
+    #sketchPrompt {
+      width: 100%;
+      font-size: 0.9rem;
+      line-height: 1.55;
+      padding: 8px 10px;
+      border-radius: 8px;
+      border: 1px solid #d9d9d9;
+      font-family: inherit;
+      resize: vertical;
+      min-height: 4.5em;
+      color: #262626;
+      background: #fff;
+      box-sizing: border-box;
+    }
+    #sketchPrompt:focus {
+      outline: none;
+      border-color: #1677ff;
+      box-shadow: 0 0 0 2px rgba(22, 119, 255, 0.12);
+    }
     .prompt-panel .prompt-block + .prompt-block { margin-top: 10px; }
     .history-panel { max-height: 120px; overflow-y: auto; }
     .history-list {
@@ -289,7 +349,7 @@
       <div class="hint-list">
         1. 唤醒：说「小画」<br>
         2. 草图：「开始」→ 描述意象与位置（如靠左画一只猪）→「结束」<br>
-        3. 渲染：说「生成」或点侧栏「生成插画」，将草图变为完整插画<br>
+        3. 渲染：说「生成」或点「生成图片」；可说「水彩风格」等切换画风<br>
         4. 撤销：说「撤销」或「撤销上一步」<br>
         5. 返回：说「返回」或「返回上一步」<br>
         6. 清空：说「清空画布」；保存：说「保存」<br>
@@ -314,7 +374,7 @@
             <button type="button" id="modeSketchBtn" class="active-sketch">草图模式</button>
             <button type="button" id="modeRenderBtn">渲染模式</button>
           </div>
-          <button type="button" id="generateBtn" class="generate-btn">生成插画</button>
+          <button type="button" id="generateBtn" class="generate-btn">生成图片</button>
           <p class="mode-desc" id="modeDesc">描述意象与位置，生成构图草图。说「草图模式」可切换至此。</p>
         </section>
         <section class="panel">
@@ -322,7 +382,8 @@
           <ul class="cmd-list">
             <li><strong>① 小画</strong>唤醒系统</li>
             <li><strong>② 开始 → 结束</strong>录制构图描述</li>
-            <li><strong>③ 生成</strong>将草图渲染为插画（渲染模式）</li>
+            <li><strong>③ 生成</strong>将草图渲染为图片（渲染模式）</li>
+            <li><strong>风格</strong>水彩 / 扁平 / 写实 / 动漫 / 赛博</li>
             <li><strong>④ 撤销</strong>撤销上一步</li>
             <li><strong>⑤ 返回</strong>恢复上一步</li>
             <li><strong>⑥ 清空画布</strong>清空内容</li>
@@ -348,8 +409,12 @@
             <p id="userTranscript">—</p>
           </div>
           <div class="prompt-block">
-            <h3>构图 Prompt（渲染用）</h3>
-            <p id="sketchPrompt">—</p>
+            <div class="prompt-block-header">
+              <h3>构图 Prompt（渲染用，可编辑）</h3>
+              <button type="button" id="rebuildPromptBtn" class="prompt-action-btn">从构图重新生成</button>
+            </div>
+            <div class="style-preset-row" id="stylePresetRow" aria-label="渲染风格"></div>
+            <textarea id="sketchPrompt" rows="3" placeholder="完成草图后自动生成；可手动编辑或切换风格"></textarea>
           </div>
         </section>
       </main>
@@ -379,11 +444,49 @@
       const promptPanel = document.getElementById("promptPanel");
       const userTranscriptEl = document.getElementById("userTranscript");
       const sketchPromptEl = document.getElementById("sketchPrompt");
+      const rebuildPromptBtn = document.getElementById("rebuildPromptBtn");
+      const stylePresetRow = document.getElementById("stylePresetRow");
       const historyListEl = document.getElementById("historyList");
 
+      const STYLE_PRESETS = {
+        warm: {
+          label: "绘本",
+          prefix: "根据线稿构图生成温暖可爱的儿童绘本插画，保持物体位置与颜色：",
+          pattern: /绘本风格|温暖可爱|儿童绘本|默认风格|绘本$/,
+        },
+        watercolor: {
+          label: "水彩",
+          prefix: "根据线稿构图生成水彩手绘风格画面，柔和晕染，保持物体位置与颜色：",
+          pattern: /水彩风格|水彩画|水彩手绘|水彩$/,
+        },
+        flat: {
+          label: "扁平",
+          prefix: "根据线稿构图生成扁平矢量风格画面，干净色块，保持物体位置与颜色：",
+          pattern: /扁平风格|扁平插画|矢量风格|色块风格|扁平$/,
+        },
+        realistic: {
+          label: "写实",
+          prefix: "根据线稿构图生成写实摄影风格画面，自然光影，保持物体位置与颜色：",
+          pattern: /写实风格|写实照片|真实风格|照片风格|写实$/,
+        },
+        anime: {
+          label: "动漫",
+          prefix: "根据线稿构图生成日系动漫风格画面，保持物体位置与颜色：",
+          pattern: /动漫风格|二次元|日系动画|动漫$/,
+        },
+        cyberpunk: {
+          label: "赛博",
+          prefix: "根据线稿构图生成赛博朋克科幻风格画面，霓虹光影，保持物体位置与颜色：",
+          pattern: /赛博朋克|科幻风格|赛博风格|赛博$/,
+        },
+      };
+
+      let renderStyleId = "warm";
+
       const HELP_TEXT = "指令：①「小画」唤醒；②草图：「开始」→ 意象与位置 →「结束」；"
-        + "③「生成」将草图渲染为插画；④「撤销」；⑤「返回」；⑥「清空画布」；⑦「保存」。"
-        + " 仅草图模式，不再绘制矢量图形。";
+        + "③「生成」将草图渲染为图片；④风格：水彩/扁平/写实/动漫/赛博；"
+        + "⑤「撤销」；⑥「返回」；⑦「清空画布」；⑧「保存」。"
+        + " Prompt 可在生成前手动编辑。";
 
       const RETRY_HINT = "可尝试：「开始」→「靠左画一只红色的猪，中间正上方画一个黄色的太阳」→「结束」";
 
@@ -540,12 +643,79 @@
         if (state) statusBar.classList.add(state);
       }
 
+      function getStylePrefix(styleId) {
+        return STYLE_PRESETS[styleId]?.prefix || STYLE_PRESETS.warm.prefix;
+      }
+
+      function getSketchPromptValue() {
+        const v = (sketchPromptEl.value || "").trim();
+        return v === "—" ? "" : v;
+      }
+
+      function setSketchPromptValue(text) {
+        sketchPromptEl.value = text || "";
+      }
+
+      function updateStyleButtonsUI() {
+        stylePresetRow.querySelectorAll(".style-preset-btn").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.styleId === renderStyleId);
+        });
+      }
+
+      function applyRenderStyle(styleId) {
+        if (!STYLE_PRESETS[styleId]) return;
+        renderStyleId = styleId;
+        updateStyleButtonsUI();
+        if (sketchLayout?.elements?.length) {
+          const prompt = buildSketchPrompt(sketchLayout.elements, renderStyleId);
+          setSketchPromptValue(prompt);
+          sketchLayout.prompt = prompt;
+        }
+      }
+
+      function matchStyleFromVoice(text) {
+        const t = normalizeVoiceText(text);
+        if (!t || !/风格|水彩|扁平|写实|动漫|赛博|绘本|切换|换成|改为/.test(t)) return null;
+        for (const [id, preset] of Object.entries(STYLE_PRESETS)) {
+          if (preset.pattern.test(t)) return id;
+        }
+        return null;
+      }
+
+      function initStylePresetButtons() {
+        stylePresetRow.innerHTML = "";
+        for (const [id, preset] of Object.entries(STYLE_PRESETS)) {
+          const btn = document.createElement("button");
+          btn.type = "button";
+          btn.className = "style-preset-btn";
+          btn.dataset.styleId = id;
+          btn.textContent = preset.label;
+          btn.addEventListener("click", () => {
+            applyRenderStyle(id);
+            setStatus("已切换为「" + preset.label + "」风格", "result");
+          });
+          stylePresetRow.appendChild(btn);
+        }
+        updateStyleButtonsUI();
+      }
+
+      function refreshPromptFromLayout() {
+        if (!sketchLayout?.elements?.length) {
+          setStatus("请先完成草图构图再生成 Prompt", "result");
+          return;
+        }
+        const prompt = buildSketchPrompt(sketchLayout.elements, renderStyleId);
+        setSketchPromptValue(prompt);
+        sketchLayout.prompt = prompt;
+        setStatus("已按「" + STYLE_PRESETS[renderStyleId].label + "」风格重新生成 Prompt", "result");
+      }
+
       function updatePromptPanels(userText, promptText) {
         if (userText !== undefined && userText !== null) {
           userTranscriptEl.textContent = userText || "—";
         }
         if (promptText !== undefined && promptText !== null) {
-          sketchPromptEl.textContent = promptText || "—";
+          setSketchPromptValue(promptText && promptText !== "—" ? promptText : "");
         }
       }
 
@@ -564,7 +734,7 @@
         modeRenderBtn.classList.toggle("active-render", appDrawMode === "render");
         promptPanel.classList.toggle("render-mode", appDrawMode === "render");
         if (appDrawMode === "render") {
-          modeDesc.textContent = "草图完成后说「生成」，将按下方 Prompt 渲染为插画。";
+          modeDesc.textContent = "草图完成后说「生成」，将按下方 Prompt 渲染为图片；可切换风格或手动改 Prompt。";
         } else {
           modeDesc.textContent = "描述意象与位置，生成构图草图。说「草图模式」可切换至此。";
         }
@@ -577,7 +747,7 @@
         if (appDrawMode === "render" && !isRecording && listenState !== "drawing") {
           modeBadge.className = "mode-badge render";
           modeBadge.textContent = "渲染";
-          voiceHintText.textContent = "渲染模式 — 说「生成」将草图变为插画";
+          voiceHintText.textContent = "渲染模式 — 说「生成」或切换风格（如水彩风格）";
         }
       }
 
@@ -693,10 +863,10 @@
           return;
         }
 
-        const promptText = (sketchPromptEl.textContent || "").trim();
-        const prompt = (promptText && promptText !== "—")
+        const promptText = getSketchPromptValue();
+        const prompt = promptText
           ? promptText
-          : (sketchLayout.prompt || buildSketchPrompt(sketchLayout.elements));
+          : (sketchLayout.prompt || buildSketchPrompt(sketchLayout.elements, renderStyleId));
         if (!prompt) {
           setStatus("缺少构图 Prompt，请先完成一次草图描述", "result");
           return;
@@ -724,9 +894,9 @@
           }
           await displayRenderedImage(data.imageDataUrl || data.imageUrl);
           const elapsed = Math.round(performance.now() - renderStart);
-          setVoiceMode("rendered", "插画已生成 — 可说「开始」修改草图或「保存」下载");
-          addUiHistoryEntry("生成", "✓ 插画 " + elapsed + "ms");
-          setStatus("✓ 插画已生成（耗时 " + elapsed + "ms）— 说「保存」可下载 PNG", "result");
+          setVoiceMode("rendered", "图片已生成 — 可说「开始」修改草图或「保存」下载");
+          addUiHistoryEntry("生成", "✓ " + STYLE_PRESETS[renderStyleId].label + " " + elapsed + "ms");
+          setStatus("✓ 图片已生成（" + STYLE_PRESETS[renderStyleId].label + "，耗时 " + elapsed + "ms）— 说「保存」可下载 PNG", "result");
         } catch (err) {
           addUiHistoryEntry("生成", "✗ " + (err.message || "失败"));
           setStatus(formatRenderError(err.message), "error");
@@ -749,7 +919,7 @@
           modeBadge.textContent = "草图";
           modeBadge.classList.add("sketch");
         } else if (mode === "rendered") {
-          modeBadge.textContent = "插画";
+          modeBadge.textContent = "成图";
           modeBadge.classList.add("rendered");
         } else {
           modeBadge.textContent = "就绪";
@@ -856,8 +1026,17 @@
         if (cmd === "render_mode" && isFinal) {
           wakeTranscript = "";
           setAppDrawMode("render");
-          setStatus("已切换到渲染模式 — 说「生成」将草图渲染为插画", "result");
+          setStatus("已切换到渲染模式 — 说「生成」或「水彩风格」等切换画风", "result");
           return;
+        }
+        if (isFinal) {
+          const styleId = matchStyleFromVoice(combined);
+          if (styleId) {
+            wakeTranscript = "";
+            applyRenderStyle(styleId);
+            setStatus("已切换为「" + STYLE_PRESETS[styleId].label + "」风格", "result");
+            return;
+          }
         }
         if (cmd === "generate" && isFinal) {
           wakeTranscript = "";
@@ -1438,7 +1617,7 @@
         return bits.join("·");
       }
 
-      function buildSketchPrompt(elements) {
+      function buildSketchPrompt(elements, styleId) {
         if (!elements?.length) return "";
         const parts = elements.map((el) => {
           let phrase = formatAnchorLabel(el.anchor) + "有";
@@ -1446,7 +1625,7 @@
           phrase += el.label;
           return phrase;
         });
-        return "根据线稿构图生成温暖可爱的插画，保持物体位置与颜色：" + parts.join("，");
+        return getStylePrefix(styleId || renderStyleId) + parts.join("，");
       }
 
       function parseImageryLayout(text) {
@@ -2816,7 +2995,9 @@
         setStatus("已切换到渲染模式 — 点击或说「生成」开始渲染", "result");
       });
       generateBtn.addEventListener("click", () => triggerGenerate());
+      rebuildPromptBtn.addEventListener("click", () => refreshPromptFromLayout());
 
+      initStylePresetButtons();
       updateModeSwitchUI();
 
       document.addEventListener("keydown", (e) => {
