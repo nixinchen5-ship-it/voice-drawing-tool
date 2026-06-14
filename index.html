@@ -57,6 +57,7 @@
     .mode-badge.waiting { background: #e6f4ff; color: #0958d9; border-color: #91caff; }
     .mode-badge.sketch { background: #f9f0ff; color: #531dab; border-color: #d3adf7; }
     .mode-badge.render { background: #fff7e6; color: #d46b08; border-color: #ffd591; }
+    .mode-badge.rendered { background: #f6ffed; color: #389e0d; border-color: #b7eb8f; }
     .workspace {
       flex: 1;
       display: flex;
@@ -121,6 +122,22 @@
       font-weight: 600;
     }
     .mode-switch button:disabled { opacity: .5; cursor: not-allowed; }
+    .generate-btn {
+      width: 100%;
+      margin-top: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid #ffd591;
+      background: linear-gradient(180deg, #fff7e6 0%, #ffe7ba 100%);
+      color: #d46b08;
+      font-size: 0.875rem;
+      font-weight: 600;
+      font-family: inherit;
+      cursor: pointer;
+      transition: opacity .15s;
+    }
+    .generate-btn:hover:not(:disabled) { opacity: .9; }
+    .generate-btn:disabled { opacity: .55; cursor: not-allowed; }
     .mode-desc {
       margin-top: 10px;
       font-size: 0.75rem;
@@ -272,7 +289,7 @@
       <div class="hint-list">
         1. 唤醒：说「小画」<br>
         2. 草图：「开始」→ 描述意象与位置（如靠左画一只猪）→「结束」<br>
-        3. 渲染：说「生成」将草图变为完整插画（即将支持）<br>
+        3. 渲染：说「生成」或点侧栏「生成插画」，将草图变为完整插画<br>
         4. 撤销：说「撤销」或「撤销上一步」<br>
         5. 返回：说「返回」或「返回上一步」<br>
         6. 清空：说「清空画布」；保存：说「保存」<br>
@@ -297,6 +314,7 @@
             <button type="button" id="modeSketchBtn" class="active-sketch">草图模式</button>
             <button type="button" id="modeRenderBtn">渲染模式</button>
           </div>
+          <button type="button" id="generateBtn" class="generate-btn">生成插画</button>
           <p class="mode-desc" id="modeDesc">描述意象与位置，生成构图草图。说「草图模式」可切换至此。</p>
         </section>
         <section class="panel">
@@ -356,6 +374,7 @@
       const statusText = document.getElementById("statusText");
       const modeSketchBtn = document.getElementById("modeSketchBtn");
       const modeRenderBtn = document.getElementById("modeRenderBtn");
+      const generateBtn = document.getElementById("generateBtn");
       const modeDesc = document.getElementById("modeDesc");
       const promptPanel = document.getElementById("promptPanel");
       const userTranscriptEl = document.getElementById("userTranscript");
@@ -377,6 +396,7 @@
       const GENERATE_PATTERN = /生成|上色|成画/;
 
       let appDrawMode = "sketch";
+      let isRendering = false;
       const MAX_UI_HISTORY = 8;
 
       let asrWs = null;
@@ -554,16 +574,72 @@
         }
       }
 
-      function triggerGenerate() {
+      function setGenerateBusy(busy) {
+        isRendering = busy;
+        generateBtn.disabled = busy;
+        modeSketchBtn.disabled = busy;
+        modeRenderBtn.disabled = busy;
+      }
+
+      function displayRenderedImage(imageDataUrl) {
+        return new Promise((resolve, reject) => {
+          const img = new Image();
+          img.onload = () => {
+            ctx.fillStyle = "#ffffff";
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+            ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+            canvasMode = "rendered";
+            pushHistory();
+            resolve();
+          };
+          img.onerror = () => reject(new Error("渲染图片加载失败"));
+          img.src = imageDataUrl;
+        });
+      }
+
+      async function triggerGenerate() {
+        if (isRendering) return;
         if (!sketchLayout?.elements?.length) {
           setStatus("请先完成草图构图（开始 → 描述 → 结束）再生成", "result");
           return;
         }
-        addUiHistoryEntry("生成", "待实现");
-        setStatus(
-          "渲染 API 开发中 — 构图 Prompt 已保存在下方，下一版将对接万相图生图",
-          "result"
-        );
+
+        const promptText = (sketchPromptEl.textContent || "").trim();
+        const prompt = (promptText && promptText !== "—")
+          ? promptText
+          : (sketchLayout.prompt || buildSketchPrompt(sketchLayout.elements));
+        if (!prompt) {
+          setStatus("缺少构图 Prompt，请先完成一次草图描述", "result");
+          return;
+        }
+
+        setAppDrawMode("render");
+        setGenerateBusy(true);
+        setStatus("正在调用万相渲染，约需 10–30 秒…", "partial");
+        const renderStart = performance.now();
+
+        try {
+          const sketchDataUrl = canvas.toDataURL("image/png");
+          const response = await fetch(RENDER_API_URL, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ prompt, sketchDataUrl }),
+          });
+          const data = await response.json();
+          if (!response.ok) {
+            throw new Error(data.error || "渲染请求失败");
+          }
+          await displayRenderedImage(data.imageDataUrl || data.imageUrl);
+          const elapsed = Math.round(performance.now() - renderStart);
+          setVoiceMode("rendered", "插画已生成 — 可说「开始」修改草图或「保存」下载");
+          addUiHistoryEntry("生成", "✓ 插画 " + elapsed + "ms");
+          setStatus("✓ 插画已生成（耗时 " + elapsed + "ms）— 说「保存」可下载 PNG", "result");
+        } catch (err) {
+          addUiHistoryEntry("生成", "✗ " + (err.message || "失败"));
+          setStatus((err.message || "渲染失败") + " — 请确认 API Key 已开通万相图像编辑", "error");
+        } finally {
+          setGenerateBusy(false);
+        }
       }
 
       function setVoiceMode(mode, hint) {
@@ -577,6 +653,9 @@
         } else if (mode === "sketch") {
           modeBadge.textContent = "草图";
           modeBadge.classList.add("sketch");
+        } else if (mode === "rendered") {
+          modeBadge.textContent = "插画";
+          modeBadge.classList.add("rendered");
         } else {
           modeBadge.textContent = "就绪";
         }
@@ -846,6 +925,7 @@
 
       const PARSE_API_URL = "http://" + location.hostname + ":8787/api/parse-drawing";
       const SKETCH_PARSE_API_URL = "http://" + location.hostname + ":8787/api/parse-sketch-layout";
+      const RENDER_API_URL = "http://" + location.hostname + ":8787/api/render-sketch";
       const CW = canvas.width;
       const CH = canvas.height;
 
@@ -2610,6 +2690,7 @@
         setAppDrawMode("render");
         setStatus("已切换到渲染模式 — 点击或说「生成」开始渲染", "result");
       });
+      generateBtn.addEventListener("click", () => triggerGenerate());
 
       updateModeSwitchUI();
 
