@@ -3,7 +3,8 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "start:asr": "node server.js"
+    "start:asr": "node server.js",
+    "dev": "node dev.mjs"
   },
   "dependencies": {
     "dotenv": "^16.4.7",
