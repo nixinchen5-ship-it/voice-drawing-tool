@@ -14,11 +14,11 @@
       <div class="hint-list">
         1. 唤醒：说「小画」<br>
         2. 草图：「开始」→ 描述意象与位置（如靠左画一只猪）→「结束」<br>
-        3. 渲染：说「生成」或点「生成图片」；可说「水彩风格」等切换画风<br>
+        3. 渲染：说「生成」或点「生成图片」；说「风格」选画风，或「编辑 Prompt」改 Prompt<br>
         4. 撤销：说「撤销」或「撤销上一步」<br>
         5. 返回：说「返回」或「返回上一步」<br>
         6. 清空：说「清空画布」；保存：说「保存」<br>
-        <small style="color:#888">需同时运行 npm run start:asr</small>
+        <small style="color:#888">推荐 npm run dev 一键启动</small>
       </div>
       <button type="button" id="grantMicBtn">允许麦克风并开始</button>
     </div>
@@ -48,7 +48,9 @@
             <li><strong>① 小画</strong>唤醒系统</li>
             <li><strong>② 开始 → 结束</strong>录制构图描述</li>
             <li><strong>③ 生成</strong>将草图渲染为图片（渲染模式）</li>
-            <li><strong>风格</strong>水彩 / 扁平 / 写实 / 动漫 / 赛博</li>
+            <li><strong>风格</strong>进入风格选择（再说：绘本/水彩/扁平/写实/动漫/赛博）</li>
+            <li><strong>重新生成</strong>按构图重写 Prompt</li>
+            <li><strong>编辑 Prompt</strong>口述自定义 Prompt，说完「结束」</li>
             <li><strong>④ 撤销</strong>撤销上一步</li>
             <li><strong>⑤ 返回</strong>恢复上一步</li>
             <li><strong>⑥ 清空画布</strong>清空内容</li>

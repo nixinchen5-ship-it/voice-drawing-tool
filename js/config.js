@@ -35,11 +35,16 @@ export const STYLE_PRESETS = {
 };
 
 export const HELP_TEXT = "指令：①「小画」唤醒；②草图：「开始」→ 意象与位置 →「结束」；"
-  + "③「生成」将草图渲染为图片；④风格：水彩/扁平/写实/动漫/赛博；"
-  + "⑤「撤销」；⑥「返回」；⑦「清空画布」；⑧「保存」。"
-  + " Prompt 可在生成前手动编辑。";
+  + "③「生成」渲染图片；④「风格」选画风（或直说水彩风格等）；"
+  + "⑤「重新生成」/「编辑 Prompt」管理构图 Prompt；"
+  + "⑥「撤销」；⑦「返回」；⑧「清空画布」；⑨「保存」。";
 
 export const RETRY_HINT = "可尝试：「开始」→「靠左画一只红色的猪，中间正上方画一个黄色的太阳」→「结束」";
+
+export const STYLE_PICK_PATTERN = /^风格$|^切换风格$|^选择风格$/;
+export const PROMPT_REBUILD_PATTERN = /重新生成|刷新\s*prompt|按构图生成|从构图重新生成/i;
+export const PROMPT_EDIT_PATTERN = /编辑\s*prompt|修改\s*prompt|改\s*prompt|口述\s*prompt/i;
+export const SUB_MODE_TIMEOUT_MS = 10000;
 
 export const WAKE_PATTERN = /小画|小话|校画/;
 export const START_PATTERN = /^开始$/;

@@ -8,6 +8,7 @@ import {
   RENDER_MODE_PATTERN, GENERATE_PATTERN, RENDER_MAX_WAIT_SEC, RENDER_CLIENT_TIMEOUT_MS,
   MAX_UI_HISTORY, MAX_HISTORY, UNDO_PATTERN, REDO_PATTERN, CLEAR_PATTERN, SAVE_PATTERN,
   WANX_MIN_PX, WANX_MAX_PX, DRAW_INTENT, COLOR_MAP, COLOR_HINT_ORDER,
+  STYLE_PICK_PATTERN, PROMPT_REBUILD_PATTERN, PROMPT_EDIT_PATTERN, SUB_MODE_TIMEOUT_MS,
   IMAGERY_LABELS, SKETCH_LAYOUT_SLOTS, POSITION_COORDS, POSITION_ANCHOR_RULES, ANCHOR_LABELS,
   IMAGERY_NOISE_WORDS, IMAGERY_POSITION_WORDS, IMAGERY_COLOR_WORDS,
   KNOWN_SKETCH_GLYPHS, VALID_POSITION_ANCHORS, LLM_CACHE_MAX, SKETCH_STYLE,
@@ -64,6 +65,11 @@ let audioContext = null;
 let processor = null;
 let transcript = "";
 let wakeTranscript = "";
+let listenSubMode = null;
+let subModeTranscript = "";
+let subModeTimer = null;
+
+const promptEditBlock = sketchPromptEl.closest(".prompt-block");
 
 const sessionTiming = { asrEnd: 0, parseMs: 0, drawMs: 0, responseMs: 0, source: "" };
 
@@ -212,6 +218,85 @@ function applyRenderStyle(styleId) {
   }
 }
 
+function getStyleOptionHint() {
+  return Object.values(STYLE_PRESETS).map((p) => p.label).join("、");
+}
+
+function clearSubModeTimer() {
+  if (subModeTimer) {
+    clearTimeout(subModeTimer);
+    subModeTimer = null;
+  }
+}
+
+function exitListenSubMode() {
+  clearSubModeTimer();
+  listenSubMode = null;
+  subModeTranscript = "";
+  stylePresetRow.classList.remove("voice-focus");
+  promptEditBlock?.classList.remove("voice-focus-prompt");
+  sketchPromptEl.classList.remove("voice-focus-input");
+}
+
+function armSubModeTimeout() {
+  clearSubModeTimer();
+  subModeTimer = setTimeout(() => {
+    if (!listenSubMode) return;
+    const was = listenSubMode;
+    exitListenSubMode();
+    setStatus(was === "style" ? "风格选择已超时，可再说「风格」" : "Prompt 编辑已取消", "result");
+    setVoiceMode("waiting", "说「开始」进入绘图，或「风格」/「编辑 Prompt」");
+  }, SUB_MODE_TIMEOUT_MS);
+}
+
+function focusStylePickUI() {
+  promptPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  stylePresetRow.classList.add("voice-focus");
+  promptEditBlock?.classList.remove("voice-focus-prompt");
+  sketchPromptEl.classList.remove("voice-focus-input");
+}
+
+function focusPromptEditUI() {
+  promptPanel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  stylePresetRow.classList.remove("voice-focus");
+  promptEditBlock?.classList.add("voice-focus-prompt");
+  sketchPromptEl.classList.add("voice-focus-input");
+}
+
+function enterStylePickMode() {
+  exitListenSubMode();
+  listenSubMode = "style";
+  subModeTranscript = "";
+  setAppDrawMode("render");
+  focusStylePickUI();
+  armSubModeTimeout();
+  const hint = "风格选择 — 请说：" + getStyleOptionHint();
+  setVoiceMode("waiting", hint);
+  setStatus(hint, "listening");
+}
+
+function enterPromptEditMode() {
+  exitListenSubMode();
+  listenSubMode = "prompt_edit";
+  subModeTranscript = "";
+  setAppDrawMode("render");
+  focusPromptEditUI();
+  armSubModeTimeout();
+  const hint = "Prompt 口述 — 说出完整 Prompt，说完说「结束」";
+  setVoiceMode("recording", hint);
+  setStatus(hint, "listening");
+}
+
+function matchStyleLabelFromVoice(text) {
+  const t = normalizeVoiceText(text);
+  if (!t) return null;
+  for (const [id, preset] of Object.entries(STYLE_PRESETS)) {
+    if (t === preset.label || new RegExp(preset.label).test(t)) return id;
+    if (preset.pattern.test(t)) return id;
+  }
+  return null;
+}
+
 function matchStyleFromVoice(text) {
   const t = normalizeVoiceText(text);
   if (!t || !/风格|水彩|扁平|写实|动漫|赛博|绘本|切换|换成|改为/.test(t)) return null;
@@ -236,6 +321,55 @@ function initStylePresetButtons() {
     stylePresetRow.appendChild(btn);
   }
   updateStyleButtonsUI();
+}
+
+function finishPromptEditFromVoice() {
+  const text = stripControlPhrases(subModeTranscript).trim();
+  exitListenSubMode();
+  if (!text) {
+    setStatus("未听到 Prompt 内容，可再说「编辑 Prompt」", "result");
+    return;
+  }
+  setSketchPromptValue(text);
+  if (sketchLayout) sketchLayout.prompt = text;
+  addUiHistoryEntry("编辑 Prompt", "✓ " + text.slice(0, 24) + (text.length > 24 ? "…" : ""));
+  setStatus("Prompt 已更新 — 可说「生成」渲染，或继续手动修改", "result");
+  setVoiceMode("waiting", "渲染模式 — 说「生成」或「重新生成」");
+}
+
+function handleStylePickAsrText(combined, isFinal) {
+  if (!isFinal) {
+    setStatus("风格选择 — " + combined, "partial");
+    return;
+  }
+  wakeTranscript = "";
+  const styleId = matchStyleLabelFromVoice(combined);
+  if (styleId) {
+    exitListenSubMode();
+    applyRenderStyle(styleId);
+    setStatus("已切换为「" + STYLE_PRESETS[styleId].label + "」风格", "result");
+    setVoiceMode("waiting", "可说「生成」或「重新生成」/「编辑 Prompt」");
+    return;
+  }
+  armSubModeTimeout();
+  setStatus("未识别风格，请说：" + getStyleOptionHint(), "result");
+}
+
+function handlePromptEditAsrText(combined, isFinal) {
+  if (containsEndCommand(combined) || (isFinal && containsEndCommand(subModeTranscript + combined))) {
+    if (isFinal && combined) subModeTranscript += combined;
+    finishPromptEditFromVoice();
+    return;
+  }
+  if (isFinal && combined) {
+    subModeTranscript += combined;
+    armSubModeTimeout();
+    setStatus("Prompt 口述 — " + subModeTranscript + "（说完说「结束」）", "partial");
+    return;
+  }
+  if (!isFinal && combined) {
+    setStatus("Prompt 口述 — " + subModeTranscript + combined + "（说完说「结束」）", "partial");
+  }
 }
 
 function refreshPromptFromLayout() {
@@ -273,7 +407,7 @@ function updateModeSwitchUI() {
   modeRenderBtn.classList.toggle("active-render", appDrawMode === "render");
   promptPanel.classList.toggle("render-mode", appDrawMode === "render");
   if (appDrawMode === "render") {
-    modeDesc.textContent = "草图完成后说「生成」，将按下方 Prompt 渲染为图片；可切换风格或手动改 Prompt。";
+    modeDesc.textContent = "草图完成后说「生成」；可说「风格」选画风、「重新生成」或「编辑 Prompt」。";
   } else {
     modeDesc.textContent = "描述意象与位置，生成构图草图。说「草图模式」可切换至此。";
   }
@@ -286,7 +420,7 @@ function setAppDrawMode(mode) {
   if (appDrawMode === "render" && !isRecording && listenState !== "drawing") {
     modeBadge.className = "mode-badge render";
     modeBadge.textContent = "渲染";
-    voiceHintText.textContent = "渲染模式 — 说「生成」或切换风格（如水彩风格）";
+    voiceHintText.textContent = "渲染模式 — 说「生成」「风格」或「编辑 Prompt」";
   }
 }
 
@@ -499,6 +633,7 @@ function showHelp() {
 }
 
 function enterDrawingMode() {
+  exitListenSubMode();
   listenState = "drawing";
   appMode = "drawing";
   isRecording = true;
@@ -517,6 +652,21 @@ function handleControlAsrText(chunk, isFinal) {
     ? (wakeTranscript += chunk, wakeTranscript)
     : wakeTranscript + chunk;
   if (!chunk) return;
+
+  if (listenState === "control" && listenSubMode === "style") {
+    if (!isFinal) {
+      setStatus("风格选择 — " + combined, "partial");
+      return;
+    }
+    handleStylePickAsrText(combined, true);
+    return;
+  }
+
+  if (listenState === "control" && listenSubMode === "prompt_edit") {
+    handlePromptEditAsrText(combined, isFinal);
+    if (isFinal) wakeTranscript = "";
+    return;
+  }
 
   if (matchEditCommand(combined)) {
     if (!isFinal) return;
@@ -560,7 +710,22 @@ function handleControlAsrText(chunk, isFinal) {
   if (cmd === "render_mode" && isFinal) {
     wakeTranscript = "";
     setAppDrawMode("render");
-    setStatus("已切换到渲染模式 — 说「生成」或「水彩风格」等切换画风", "result");
+    setStatus("已切换到渲染模式 — 说「生成」「风格」或「编辑 Prompt」", "result");
+    return;
+  }
+  if (isFinal && PROMPT_REBUILD_PATTERN.test(normalizeVoiceText(combined))) {
+    wakeTranscript = "";
+    refreshPromptFromLayout();
+    return;
+  }
+  if (isFinal && PROMPT_EDIT_PATTERN.test(normalizeVoiceText(combined))) {
+    wakeTranscript = "";
+    enterPromptEditMode();
+    return;
+  }
+  if (isFinal && STYLE_PICK_PATTERN.test(normalizeVoiceText(combined))) {
+    wakeTranscript = "";
+    enterStylePickMode();
     return;
   }
   if (isFinal) {
@@ -572,7 +737,7 @@ function handleControlAsrText(chunk, isFinal) {
       return;
     }
   }
-  if (cmd === "generate" && isFinal) {
+  if (cmd === "generate" && isFinal && !PROMPT_REBUILD_PATTERN.test(normalizeVoiceText(combined))) {
     wakeTranscript = "";
     triggerGenerate();
     return;
@@ -584,7 +749,7 @@ function handleControlAsrText(chunk, isFinal) {
   }
   if (isFinal && combined) {
     wakeTranscript = "";
-    setStatus("请说「开始」进入绘图，或说撤销/返回/清空/保存", "result");
+    setStatus("可说「开始」绘图，或「风格」「重新生成」「编辑 Prompt」、撤销/保存", "result");
   }
 }
 
@@ -598,6 +763,7 @@ function requestAsrStart() {
 async function startListenSession(state) {
   if (listenState === "drawing") return;
 
+  exitListenSubMode();
   listenState = state;
   appMode = "idle";
   isRecording = false;

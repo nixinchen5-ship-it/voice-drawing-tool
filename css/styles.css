@@ -254,6 +254,20 @@
       gap: 6px;
       margin-bottom: 8px;
     }
+    .style-preset-row.voice-focus {
+      outline: 2px solid #1677ff;
+      outline-offset: 4px;
+      border-radius: 8px;
+      padding: 4px;
+      background: #f0f7ff;
+    }
+    .prompt-block.voice-focus-prompt .prompt-block-header h3 {
+      color: #1677ff;
+    }
+    #sketchPrompt.voice-focus-input {
+      border-color: #1677ff;
+      box-shadow: 0 0 0 3px rgba(22, 119, 255, 0.18);
+    }
     .style-preset-btn {
       font-size: 0.75rem;
       padding: 4px 10px;
