@@ -985,7 +985,6 @@
             y: pos.y,
             color: colorInfo.color,
             colorHint: colorInfo.colorHint,
-            parts: resolvePartsForElement(match.label, match.glyph),
             scale: /大一点|较大|大/.test(part) ? 1.25 : /小一点|较小|小/.test(part) ? 0.8 : 1,
           };
           elements.push(element);
@@ -1005,7 +1004,6 @@
               y: pos.y,
               color: colorInfo.color,
               colorHint: colorInfo.colorHint,
-              parts: resolvePartsForElement(whole.label, whole.glyph),
               scale: 1,
             });
           }
@@ -1191,7 +1189,6 @@
           y: typeof raw.y === "number" ? Math.min(CH - 40, Math.max(40, raw.y)) : pos.y,
           color: colorInfo.color,
           colorHint: colorInfo.colorHint,
-          parts: normalizeParts(raw.parts, raw.label, glyph),
           scale: raw.scale || 1,
         };
       }
@@ -1829,12 +1826,16 @@
         resetSketchStyle();
       }
 
+      function hasDedicatedSketchGlyph(glyph) {
+        return glyph && glyph !== "generic" && Object.prototype.hasOwnProperty.call(SKETCH_GLYPH_DRAWERS, glyph);
+      }
+
       function drawSketchElement(el) {
-        if (el.parts?.length) {
-          drawSketchFromParts(el.x, el.y, el.scale, el.parts, el.label, el.color);
+        if (hasDedicatedSketchGlyph(el.glyph)) {
+          drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label, el.color);
           return;
         }
-        drawSketchGlyph(el.glyph, el.x, el.y, el.scale, el.label, el.color);
+        drawSketchGeneric(el.x, el.y, el.scale, el.label, el.color);
       }
 
       function drawSketchPig(x, y, scale) {
@@ -2023,27 +2024,25 @@
 
       function drawSketchGeneric(x, y, scale, label, strokeColor) {
         const s = scale || 1;
-        const w = 72 * s;
-        const h = 52 * s;
+        const w = 88 * s;
+        const h = 56 * s;
+        applySketchStyle(strokeColor);
+        ctx.setLineDash([5, 4]);
         ctx.beginPath();
         ctx.ellipse(x, y, w / 2, h / 2, 0, 0, Math.PI * 2);
         sketchStroke();
-        ctx.beginPath();
-        ctx.moveTo(x - w * 0.3, y - h * 0.1);
-        ctx.lineTo(x + w * 0.3, y + h * 0.1);
-        ctx.moveTo(x + w * 0.3, y - h * 0.1);
-        ctx.lineTo(x - w * 0.3, y + h * 0.1);
-        sketchStroke();
+        ctx.setLineDash([]);
         if (label) {
           ctx.save();
           ctx.globalAlpha = 1;
           ctx.fillStyle = strokeColor || "#6b7280";
-          ctx.font = Math.round(14 * s) + "px sans-serif";
+          ctx.font = Math.round(15 * s) + "px sans-serif";
           ctx.textAlign = "center";
           ctx.textBaseline = "middle";
           ctx.fillText(label, x, y);
           ctx.restore();
         }
+        resetSketchStyle();
       }
 
       const SKETCH_GLYPH_DRAWERS = {
